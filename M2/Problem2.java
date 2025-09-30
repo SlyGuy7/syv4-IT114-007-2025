@@ -22,6 +22,10 @@ public class Problem2 extends BaseClass {
         // Start Solution Edits
         // Solve Challenge 1 here
         
+        // syv4 09/30/2025
+        // Step 1: Iterate through the arr by ...
+        // Step 2: Track sum by ...
+        // Step 3: Update representation by ... and assign to modifiedTotal
       
         // Solve Challenge 2 here
         Object modifiedTotal = "?";
