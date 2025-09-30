@@ -24,7 +24,8 @@ public class Problem3 extends BaseClass {
         // Step 3: Use ... to make positive
         // Step 4: Use ... to convert back to original type
         // Step 5: Use ... to assign back to the same slot of the output array
-        
+
+        System.out.println("Fake output");
 
         // End Solution Edits
         System.out.println("Output: ");
