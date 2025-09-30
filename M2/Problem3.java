@@ -18,6 +18,13 @@ public class Problem3 extends BaseClass {
         Object[] output = new Object[arr.length];
         // Start Solution Edits
         
+        // syv4 09/30/2025
+        // Step 1: Iterate the arr by ...
+        // Step 2: Use ... to check type
+        // Step 3: Use ... to make positive
+        // Step 4: Use ... to convert back to original type
+        // Step 5: Use ... to assign back to the same slot of the output array
+        
 
         // End Solution Edits
         System.out.println("Output: ");
