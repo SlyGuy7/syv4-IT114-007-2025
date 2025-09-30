@@ -16,13 +16,18 @@ public class Problem1 extends BaseClass {
         System.out.print("Output Array: ");
         // Start Solution Edits
         
+        // syv4 09/30/2025
+
+        // Step 1: Iterate through the arr by using ...
+        // Step 2: Using ... to determine if odd
+        // Step 3: Using ... to output the odd value ensuring it's a single line of text
 
         // End Solution Edits
         System.out.println("");
         System.out.println("______________________________________");
     }
     public static void main(String[] args) {
-        final String ucid = "mt85"; // <-- change to your UCID
+        final String ucid = "syv4"; // <-- change to your UCID
         // no edits below this line
         printHeader(ucid, 1);
         printOdds(array1,1);
