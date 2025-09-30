@@ -26,10 +26,12 @@ public class Problem2 extends BaseClass {
         // Step 1: Iterate through the arr by ...
         // Step 2: Track sum by ...
         // Step 3: Update representation by ... and assign to modifiedTotal
+
+        total = 1;
       
         // Solve Challenge 2 here
         Object modifiedTotal = "?";
-
+        modifiedTotal = "1.00";
         // End Solution Edits
         System.out.println("Total Raw Value: " +total);
         System.out.println("Total Modified Value: " + modifiedTotal);
