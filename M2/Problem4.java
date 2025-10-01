@@ -33,21 +33,46 @@ public class Problem4 extends BaseClass {
             // Start Solution Edits
             
             // syv4 09/30/2025
-            // Step 1: Use ... to remove non-alphanumeric characters, using ... to preserve spaces
-            // Step 2: use ... to make text title case
-            // Step 3: Use ... to remove spaces at beginning and end, using ... to remove duplicate spaces
+            // Step 1: Use String.replaceAll("[^A-Za-z0-9 ]", "") to remove non-alphanumeric characters, using ... to preserve spaces
+            // Step 2: use toLowerCase + per-word capitalization to make text title case
+            // Step 3: Use trim() to remove spaces at beginning and end, using ... to remove duplicate spaces
             // Step 4: Assigning result to placeholderForModifiedPhrase
+        
+        String raw = arr[i];
+        String cleaned = raw.replaceAll("[^A-Za-z0-9 ]", ""); // keep letters/digits/spaces
+        cleaned = cleaned.trim().replaceAll("\\s+", " ");     // collapse spaces and trim
 
-            // Step 5: Use ... to determine middle
-            // Step 6: Use ... to get up to the middle 3 characters
-            // Step 7: Use ... to enure the middle characters exclude first and last of word/phrase
+        String[] words = cleaned.toLowerCase().split(" ");
+        StringBuilder sb = new StringBuilder();
+        for (int w = 0; w < words.length; w++) {
+            String word = words[w];
+            if (word.length() > 0) {
+                sb.append(Character.toUpperCase(word.charAt(0)));
+                if (word.length() > 1) sb.append(word.substring(1));
+            }
+            if (w < words.length - 1) sb.append(" ");
+        }
+        placeholderForModifiedPhrase = sb.toString().trim();
+
+            // Step 5: Use length()/2 to determine middle
+            // Step 6: Use substring(start, end) to get up to the middle 3 characters
+            // Step 7: Use bounds clamping to enure the middle characters exclude first and last of word/phrase
             // Step 8: Assigning to placeholderForMiddleCharacters
-            System.out.println(String.format("Index[%d] \"%s\" | Middle: \"%s\"",i, placeholderForModifiedPhrase, placeholderForMiddleCharacters));
+        if (placeholderForModifiedPhrase.length() < 3) {
+            placeholderForMiddleCharacters = "Not enough characters";
+        } else {
+            int len = placeholderForModifiedPhrase.length();
+            int start = len / 2;                          // begin at middle
+            start = Math.min(Math.max(1, start), len - 2); // clamp to exclude first (0) and last (len-1)
+            int end = Math.min(start + 3, len - 1);        // up to 3 chars, still exclude last
+            String mid = (end > start) ? placeholderForModifiedPhrase.substring(start, end) : "";
+            placeholderForMiddleCharacters = mid.isEmpty() ? "Not enough characters" : mid;
         }
 
+        System.out.println(String.format("Index[%d] \"%s\" | Middle: \"%s\"",i, placeholderForModifiedPhrase, placeholderForMiddleCharacters));
+        // End Solution Edits
+        }
        
-
-        
         System.out.println("\n______________________________________");
     }
 
