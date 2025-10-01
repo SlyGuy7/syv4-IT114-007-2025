@@ -19,11 +19,11 @@ public class Problem3 extends BaseClass {
         // Start Solution Edits
         
         // syv4 09/30/2025
-        // Step 1: Iterate the arr by ...
-        // Step 2: Use ... to check type
-        // Step 3: Use ... to make positive
-        // Step 4: Use ... to convert back to original type
-        // Step 5: Use ... to assign back to the same slot of the output array
+        // Step 1: Iterate the arr by using a for loop with an index
+        // Step 2: Use instanceof to check type
+        // Step 3: Use Math.abs/BigDecimal.abs to make positive
+        // Step 4: Use toPlainString to convert back to original type
+        // Step 5: Use output[i] = ... to assign back to the same slot of the output array
 
         for (int i = 0; i < arr.length; i++) {
             Object v = arr[i];
