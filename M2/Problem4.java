@@ -32,7 +32,16 @@ public class Problem4 extends BaseClass {
         for(int i = 0; i <arr.length; i++){
             // Start Solution Edits
             
-             // End Solution Edits
+            // syv4 09/30/2025
+            // Step 1: Use ... to remove non-alphanumeric characters, using ... to preserve spaces
+            // Step 2: use ... to make text title case
+            // Step 3: Use ... to remove spaces at beginning and end, using ... to remove duplicate spaces
+            // Step 4: Assigning result to placeholderForModifiedPhrase
+
+            // Step 5: Use ... to determine middle
+            // Step 6: Use ... to get up to the middle 3 characters
+            // Step 7: Use ... to enure the middle characters exclude first and last of word/phrase
+            // Step 8: Assigning to placeholderForMiddleCharacters
             System.out.println(String.format("Index[%d] \"%s\" | Middle: \"%s\"",i, placeholderForModifiedPhrase, placeholderForMiddleCharacters));
         }
 
