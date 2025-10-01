@@ -18,12 +18,21 @@ public class Problem1 extends BaseClass {
         
         // syv4 09/30/2025
 
-        // Step 1: Iterate through the arr by using ...
-        // Step 2: Using ... to determine if odd
-        // Step 3: Using ... to output the odd value ensuring it's a single line of text
+        // Step 1: Iterate through the arr by using a for loop
+        // Step 2: Using modulus to determine if odd
+        // Step 3: Using System.out.print to output the odd value ensuring it's a single line of text
 
-        System.out.println("1,1,1");
-
+       boolean first = true; 
+    for (int num : arr) {
+        if (num % 2 != 0) { 
+            if (!first) {
+                System.out.print(",");
+            }
+            System.out.print(num);
+            first = false;
+        }
+    }
+    
         // End Solution Edits
         System.out.println("");
         System.out.println("______________________________________");
