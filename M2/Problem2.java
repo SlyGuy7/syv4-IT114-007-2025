@@ -23,15 +23,19 @@ public class Problem2 extends BaseClass {
         // Solve Challenge 1 here
         
         // syv4 09/30/2025
-        // Step 1: Iterate through the arr by ...
-        // Step 2: Track sum by ...
-        // Step 3: Update representation by ... and assign to modifiedTotal
+        // Step 1: Iterate through the arr by using a for loop
+        // Step 2: Track sum by adding each element to total
+        // Step 3: Update representation by formatting with 2 decimal places and assign to modifiedTotal
 
-        total = 1;
-      
+
+        for (double num : arr) {
+            total += num;   // accumulate sum
+        }
+
         // Solve Challenge 2 here
-        Object modifiedTotal = "?";
+        Object modifiedTotal = String.format("%.2f", total);
         modifiedTotal = "1.00";
+        
         // End Solution Edits
         System.out.println("Total Raw Value: " +total);
         System.out.println("Total Modified Value: " + modifiedTotal);
