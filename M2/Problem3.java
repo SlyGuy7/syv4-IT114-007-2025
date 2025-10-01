@@ -25,7 +25,37 @@ public class Problem3 extends BaseClass {
         // Step 4: Use ... to convert back to original type
         // Step 5: Use ... to assign back to the same slot of the output array
 
-        System.out.println("Fake output");
+        for (int i = 0; i < arr.length; i++) {
+            Object v = arr[i];
+
+            if (v instanceof Integer) {
+                output[i] = Math.abs((Integer) v);
+            } else if (v instanceof Long) {
+                output[i] = Math.abs((Long) v);
+            } else if (v instanceof Short) {
+                output[i] = (short) Math.abs((Short) v);
+            } else if (v instanceof Byte) {
+                output[i] = (byte) Math.abs((Byte) v);
+            } else if (v instanceof Double) {
+                output[i] = Math.abs((Double) v);
+            } else if (v instanceof Float) {
+                output[i] = Math.abs((Float) v);
+            } else if (v instanceof String) {
+                String s = (String) v;
+                try {
+                    java.math.BigDecimal bd = new java.math.BigDecimal(s);
+                    bd = bd.abs();
+                    // keep it a String (original type), preserving plain representation
+                    output[i] = bd.toPlainString();
+                } catch (NumberFormatException e) {
+                    // if it's not a parseable number, just keep original string
+                    output[i] = s;
+                }
+            } else {
+                // fallback: leave unknown types as-is
+                output[i] = v;
+            }
+        }
 
         // End Solution Edits
         System.out.println("Output: ");

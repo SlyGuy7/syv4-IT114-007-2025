@@ -27,7 +27,7 @@ public class Problem2 extends BaseClass {
         // Step 2: Track sum by adding each element to total
         // Step 3: Update representation by formatting with 2 decimal places and assign to modifiedTotal
 
-
+        
         for (double num : arr) {
             total += num;   // accumulate sum
         }
@@ -35,7 +35,7 @@ public class Problem2 extends BaseClass {
         // Solve Challenge 2 here
         Object modifiedTotal = String.format("%.2f", total);
         modifiedTotal = "1.00";
-        
+
         // End Solution Edits
         System.out.println("Total Raw Value: " +total);
         System.out.println("Total Modified Value: " + modifiedTotal);
