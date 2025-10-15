@@ -26,7 +26,7 @@ public class CommandLineCalculator extends BaseClass {
         try {
             System.out.println("Calculating result...");
             // syv4 10-15-2025
-            System.out.println("The answer is pi");
+            System.out.println("The answer is pi"); // placeholder result
 
             // Extract the equation (format is <num1> <operator> <num2>)
             // Parse the numbers directly using Double.valueOf()
