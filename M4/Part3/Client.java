@@ -115,13 +115,30 @@ public class Client {
             String[] commandData = { Constants.COMMAND_TRIGGER, "disconnect" };
             sendToServer(String.join(",", commandData));
             wasCommand = true;
-        } else if (text.startsWith("/reverse")) {
-            text = text.replace("/reverse", "").trim();
-            // index 0 = trigger, index 1 = command, index N = command data
-            String[] commandData = { Constants.COMMAND_TRIGGER, "reverse", text };
-            sendToServer(String.join(",", commandData));
-            wasCommand = true;
-        }
+// UCID: syv4 10/22/25
+} else if (text.startsWith("/pm")) {
+    // Split the text into at most 3 parts: /pm, targetId, message
+    String[] parts = text.trim().replaceAll(" +", " ").split(" ", 3);
+
+    if (parts.length >= 3) {
+        String targetId = parts[1].trim();
+        String message = parts[2].trim();
+
+        // Format: [cmd],pm,targetId,message
+        String[] commandData = { Constants.COMMAND_TRIGGER, "pm", targetId, message };
+        sendToServer(String.join(",", commandData));
+        wasCommand = true;
+    } else {
+        System.out.println("Usage: /pm <targetId> <message>");
+        wasCommand = true;
+    }
+} else if (text.startsWith("/reverse")) {
+    text = text.replace("/reverse", "").trim();
+    // index 0 = trigger, index 1 = command, index N = command data
+    String[] commandData = { Constants.COMMAND_TRIGGER, "reverse", text };
+    sendToServer(String.join(",", commandData));
+    wasCommand = true;
+}
         return wasCommand;
     }
 

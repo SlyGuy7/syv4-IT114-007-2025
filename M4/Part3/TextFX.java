@@ -52,12 +52,12 @@ public abstract class TextFX {
      * </p>
      * 
      * @param text  Input text to colorize
-     * @param color Enum of Color choice from TextFX.Color
+     * @param cyan Enum of Color choice from TextFX.Color
      * @return wrapped String
      */
-    public static String colorize(String text, Color color) {
+    public static String colorize(String text, Color cyan) {
         StringBuilder builder = new StringBuilder();
-        builder.append(color.getCode());
+        builder.append(cyan.getCode());
         builder.append(text);
         builder.append(RESET);
         return builder.toString();

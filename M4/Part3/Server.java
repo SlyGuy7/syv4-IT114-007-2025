@@ -3,6 +3,9 @@ package M4.Part3;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Collections;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Server {
@@ -42,8 +45,7 @@ public class Server {
     /**
      * Callback passed to ServerThread to inform Server they're ready to receive
      * data
-     * 
-     * @param serverThread
+     * * @param serverThread
      */
     private void onServerThreadInitialized(ServerThread serverThread) {
         // add to connected clients list (unique id and actual reference)
@@ -56,8 +58,7 @@ public class Server {
      * Adding the synchronized keyword ensures that only one thread can execute
      * these methods at a time,
      * preventing concurrent modification issues and ensuring thread safety
-     * 
-     * @param serverThread
+     * * @param serverThread
      */
     private synchronized void disconnect(ServerThread serverThread) {
         serverThread.disconnect();
@@ -77,10 +78,9 @@ public class Server {
      * Adding the synchronized keyword ensures that only one thread can execute
      * these methods at a time,
      * preventing concurrent modification issues and ensuring thread safety
-     * 
-     * @param message
-     * @param sender  ServerThread (client) sending the message or null if it's a
-     *                server-generated message
+     * * @param message
+     * @param sender  ServerThread (client) sending the message or null if it's a
+     *                server-generated message
      */
     private synchronized void relay(ServerThread sender, String message) {
         // we'll temporarily use the thread id as the client identifier to
@@ -110,12 +110,63 @@ public class Server {
         });
     }
 
+    public synchronized void handleShuffleMessage(ServerThread sender, String message) {
+        String shuffledMessage = shuffleString(message);
+        String who = String.format("User[%s]", sender.getClientId());
+        
+        String broadcastMessage = String.format("Shuffled from %s: %s", who, shuffledMessage);
+        
+        relay(null, broadcastMessage);
+    }
+    
+    private String shuffleString(String text) {
+        List<Character> characters = new ArrayList<>();
+        for (char c : text.toCharArray()) {
+            characters.add(c);
+        }
+        Collections.shuffle(characters);
+        
+        StringBuilder sb = new StringBuilder();
+        for (char c : characters) {
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     // start handle actions
     /**
      * Expose access to the disconnect action
-     * 
-     * @param serverThread
+     * * @param serverThread
+     * // UCID syv4 10/22/25
      */
+/**
+ * Handles the /pm command (private message) and sends the message only 
+ * to the original sender and the target receiver.
+ * @param sender   the client who sent the private message
+ * @param targetId the target client ID
+ * @param message  the message to be sent
+ */
+protected synchronized void handlePrivateMessage(ServerThread sender, long targetId, String message) {
+    // 1. Get the target receiver
+    ServerThread target = connectedClients.get(targetId); 
+    String senderIdString = String.format("User[%s]", sender.getClientId());
+
+    if (target == null) {
+        // Send error only to the sender
+        sender.sendToClient("Server: User[" + targetId + "] not found.");
+        return;
+    }
+
+    // Message format: PM from <who>: <message>
+    String line = String.format("PM from %s: %s", senderIdString, message);
+    
+    // 2. Send confirmation to the original sender
+    // Note: The message must be "from the Server" (sender=null in relay), but here we send directly
+    sender.sendToClient("Server: Sent: " + line); 
+    
+    // 3. Send the private message to the receiver/target
+    target.sendToClient("Server: " + line); 
+}
     protected synchronized void handleDisconnect(ServerThread sender) {
         disconnect(sender);
     }
@@ -145,5 +196,4 @@ public class Server {
         server.start(port);
         System.out.println("Server Stopped");
     }
-
 }

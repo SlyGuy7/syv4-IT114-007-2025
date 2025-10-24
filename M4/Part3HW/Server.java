@@ -6,6 +6,11 @@ import java.net.Socket;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Server {
+    // UCID: syv4 10/22/25
+    public void flipCoin(String who) {
+    String result = (Math.random() < 0.5) ? "heads" : "tails";
+    relay(null, "Server: " + who + " flipped a coin and got " + result);
+}
     private int port = 3000;
     // connected clients
     // Use ConcurrentHashMap for thread-safe client management
@@ -144,6 +149,11 @@ public class Server {
         }
         server.start(port);
         System.out.println("Server Stopped");
+    }
+
+    public void handlePrivateMessage(ServerThread serverThread, long targetId, String pmText) {
+        // TODO Auto-generated method stub
+        throw new UnsupportedOperationException("Unimplemented method 'handlePrivateMessage'");
     }
 
 }

@@ -8,7 +8,11 @@ import java.net.Socket;
 
 public class Server {
     private int port = 3000;
-
+// UCID: syv4 10/22/25
+    private void flipCoin(String who) {
+        String result = (Math.random() < 0.5) ? "heads" : "tails";
+        System.out.println("Server: " + who + " flipped a coin and got " + result);
+}
     private void start(int port) {
         this.port = port;
         System.out.println("Listening on port " + this.port);
@@ -16,10 +20,8 @@ public class Server {
         try (ServerSocket serverSocket = new ServerSocket(port);
                 // client wait
                 Socket client = serverSocket.accept(); // blocking;
-
                 // read from client
                 BufferedReader in = new BufferedReader(new InputStreamReader(client.getInputStream()));) {
-
             System.out.println("Client connected, waiting for message");
             String fromClient = "";
             while ((fromClient = in.readLine()) != null) {
@@ -28,6 +30,10 @@ public class Server {
                     // sake
                     System.out.println("Client killed server");
                     break;
+                } else if ("/flip".equalsIgnoreCase(fromClient)) {
+                // identify "who" as the remote socket address
+                    String who = client.getRemoteSocketAddress().toString();
+                    flipCoin(who);
                 } else {
                     System.out.println("From client: " + fromClient);
                 }

@@ -7,7 +7,7 @@ import java.net.Socket;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.function.Consumer;
-
+import M4.Part2.Server;
 import M4.Part3HW.TextFX.Color;
 
 /**
@@ -17,14 +17,12 @@ public class ServerThread extends Thread {
     private Socket client; // communication directly to "my" client
     private boolean isRunning = false; // control variable to stop this thread
     private ObjectOutputStream out; // exposed here for send()
-    private Server server;// ref to our server so we can call methods on it
-    // more easily
+    private Server server; // ref to our server so we can call methods on it more easily
     private long clientId;
     private Consumer<ServerThread> onInitializationComplete; // callback to inform when this object is ready
 
     /**
-     * A wrapper method so we don't need to keep typing out the long/complex sysout
-     * line inside
+     * A wrapper method so we don't need to keep typing out the long/complex sysout line inside
      * 
      * @param message
      */
@@ -46,10 +44,9 @@ public class ServerThread extends Thread {
      * 
      * @param myClient
      * @param server
-     * @param onInitializationComplete method to inform listener that this object is
-     *                                 ready
+     * @param onInitializationComplete method to inform listener that this object is ready
      */
-    protected ServerThread(Socket myClient, Server server, Consumer<ServerThread> onInitializationComplete) {
+    public ServerThread(Socket myClient, Server server, java.util.function.Consumer<ServerThread> onInitializationComplete) {
         Objects.requireNonNull(myClient, "Client socket cannot be null");
         Objects.requireNonNull(server, "Server cannot be null");
         Objects.requireNonNull(onInitializationComplete, "callback cannot be null");
@@ -59,19 +56,17 @@ public class ServerThread extends Thread {
         this.server = server; // In the future we'll have a different way to reference the Server
         this.clientId = this.threadId(); // An id associated with the thread instance, used as a temporary identifier
         this.onInitializationComplete = onInitializationComplete;
-
     }
 
     public long getClientId() {
-        // Note: We return clientId instead of threadId as we'll change this identifier
-        // in the future
+        // Note: We return clientId instead of threadId as we'll change this identifier in the future
         return this.clientId;
     }
 
     /**
      * One of the two ways to get this to exit the listen loop
      */
-    protected void disconnect() {
+    public void disconnect() {
         if (!isRunning) {
             // prevent multiple triggers if this gets called consecutively
             return;
@@ -88,7 +83,7 @@ public class ServerThread extends Thread {
      * @param message
      * @return true if no errors were encountered
      */
-    protected boolean sendToClient(String message) {
+    public boolean sendToClient(String message) {
         if (!isRunning) {
             return false;
         }
@@ -98,8 +93,6 @@ public class ServerThread extends Thread {
             return true;
         } catch (IOException e) {
             info("Error sending message to client (most likely disconnected)");
-            // comment this out to inspect the stack trace
-            // e.printStackTrace();
             cleanup();
             return false;
         }
@@ -109,23 +102,16 @@ public class ServerThread extends Thread {
     public void run() {
         info("Thread starting");
         try (ObjectOutputStream out = new ObjectOutputStream(client.getOutputStream());
-                ObjectInputStream in = new ObjectInputStream(client.getInputStream());) {
+             ObjectInputStream in = new ObjectInputStream(client.getInputStream());) {
             this.out = out;
             isRunning = true;
             onInitializationComplete.accept(this); // Notify server that initialization is complete
             String fromClient;
-            /**
-             * isRunning is a flag to let us manage the loop exit condition
-             * fromClient (in.readObject()) is a blocking method that waits until data is
-             * received
-             * - null would likely mean a disconnect so we use a "set and check" logic to
-             * alternatively exit the loop
-             */
             while (isRunning) {
                 try {
                     fromClient = (String) in.readObject(); // blocking method
                     if (fromClient == null) {
-                        throw new IOException("Connection interrupted"); // Specific exception for a clean break
+                        throw new IOException("Connection interrupted");
                     } else {
                         info(TextFX.colorize("Received from my client: " + fromClient, Color.CYAN));
                         processPayload(fromClient);
@@ -144,7 +130,6 @@ public class ServerThread extends Thread {
                 }
             } // close while loop
         } catch (Exception e) {
-            // happens when client disconnects
             info("General Exception");
             e.printStackTrace();
             info("My Client disconnected");
@@ -160,7 +145,6 @@ public class ServerThread extends Thread {
             // if not command; send message to all clients via Server
             server.handleMessage(this, incoming);
         }
-
     }
 
     /**
@@ -173,20 +157,14 @@ public class ServerThread extends Thread {
     private boolean processCommand(String message) {
         boolean wasCommand = false; // control var to use as the return status
 
-        // using "[cmd]" as a temporary trigger until we update how the data is passed
-        // over the socket
         if (message.startsWith(Constants.COMMAND_TRIGGER)) {
             // expected format will be csv for now to keep it simple
             String[] commandData = message.split(",");
             if (commandData.length >= 2) {
 
-                // index 0 is the trigger word
-                // index 1 is the command
                 final String command = commandData[1].trim();
                 System.out.println(TextFX.colorize("Checking command: " + command, Color.YELLOW));
-                // index N are the data from the command
-                // Note: not all commands require data, some are simply actions/triggers to
-                // process like quit
+
                 switch (command) {
                     case "quit":
                     case "disconnect":
@@ -196,17 +174,29 @@ public class ServerThread extends Thread {
                         wasCommand = true;
                         break;
                     case "reverse":
-                        // ignore the first two indexes (trigger, command)
                         String relevantText = String.join(" ", Arrays.copyOfRange(commandData, 2, commandData.length));
                         server.handleReverseText(this, relevantText);
                         wasCommand = true;
                         break;
-                    // added more cases/breaks as needed for other commands
+                    case "flip": // UCID: syv4 10/22/25
+                        server.flipCoin("Client-" + getClientId());
+                        wasCommand = true;
+                        break;
+                    case "pm": { // UCID: syv4 10/22/25
+                        if (commandData.length >= 4) {
+                            long targetId = Long.parseLong(commandData[2].trim());
+                            String pmText = String.join(" ", Arrays.copyOfRange(commandData, 3, commandData.length));
+                            server.handlePrivateMessage(this, targetId, pmText); // call Server method
+                        } else {
+                            server.handleMessage(this, "Usage: /pm <targetId> <message>");
+                        }
+                        wasCommand = true;
+                        break;
+                    }
                     default:
                         break;
                 }
             }
-
         }
         return wasCommand;
     }
@@ -214,12 +204,16 @@ public class ServerThread extends Thread {
     private void cleanup() {
         info("ServerThread cleanup() start");
         try {
-            // close server-side end of connection
             client.close();
             info("Closed Server-side Socket");
         } catch (IOException e) {
             info("Client already closed");
         }
         info("ServerThread cleanup() end");
+    }
+
+    public M4.Part2.Server getServer() {
+        // TODO Auto-generated method stub
+        throw new UnsupportedOperationException("Unimplemented method 'getServer'");
     }
 }
