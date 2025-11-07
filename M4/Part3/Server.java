@@ -3,9 +3,12 @@ package M4.Part3;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+<<<<<<< HEAD
+=======
 import java.util.Collections;
 import java.util.List;
 import java.util.ArrayList;
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Server {
@@ -45,7 +48,12 @@ public class Server {
     /**
      * Callback passed to ServerThread to inform Server they're ready to receive
      * data
+<<<<<<< HEAD
+     * 
+     * @param serverThread
+=======
      * * @param serverThread
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
      */
     private void onServerThreadInitialized(ServerThread serverThread) {
         // add to connected clients list (unique id and actual reference)
@@ -58,7 +66,12 @@ public class Server {
      * Adding the synchronized keyword ensures that only one thread can execute
      * these methods at a time,
      * preventing concurrent modification issues and ensuring thread safety
+<<<<<<< HEAD
+     * 
+     * @param serverThread
+=======
      * * @param serverThread
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
      */
     private synchronized void disconnect(ServerThread serverThread) {
         serverThread.disconnect();
@@ -78,9 +91,16 @@ public class Server {
      * Adding the synchronized keyword ensures that only one thread can execute
      * these methods at a time,
      * preventing concurrent modification issues and ensuring thread safety
+<<<<<<< HEAD
+     * 
+     * @param message
+     * @param sender  ServerThread (client) sending the message or null if it's a
+     *                server-generated message
+=======
      * * @param message
      * @param sender  ServerThread (client) sending the message or null if it's a
      *                server-generated message
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
      */
     private synchronized void relay(ServerThread sender, String message) {
         // we'll temporarily use the thread id as the client identifier to
@@ -110,6 +130,14 @@ public class Server {
         });
     }
 
+<<<<<<< HEAD
+    // start handle actions
+    /**
+     * Expose access to the disconnect action
+     * 
+     * @param serverThread
+     */
+=======
     public synchronized void handleShuffleMessage(ServerThread sender, String message) {
         String shuffledMessage = shuffleString(message);
         String who = String.format("User[%s]", sender.getClientId());
@@ -167,6 +195,7 @@ protected synchronized void handlePrivateMessage(ServerThread sender, long targe
     // 3. Send the private message to the receiver/target
     target.sendToClient("Server: " + line); 
 }
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
     protected synchronized void handleDisconnect(ServerThread sender) {
         disconnect(sender);
     }
@@ -196,4 +225,8 @@ protected synchronized void handlePrivateMessage(ServerThread sender, long targe
         server.start(port);
         System.out.println("Server Stopped");
     }
+<<<<<<< HEAD
+
+=======
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
 }

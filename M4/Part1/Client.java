@@ -90,12 +90,26 @@ public class Client {
      * @param text
      * @return true if a text was a command or triggered a command
      */
+<<<<<<< HEAD
+=======
     // UCID: syv4 10/22/25
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
     private boolean processClientCommand(String text) {
         if (isConnection(text)) {
             // replaces multiple spaces with single space
             // splits on the space after connect (gives us host and port)
             // splits on : to get host as index 0 and port as index 1
+<<<<<<< HEAD
+            String[] parts = text.trim().replaceAll(" +", " ").split(" ")[1].split(":");
+            connect(parts[0].trim(), Integer.parseInt(parts[1].trim()));
+            return true;
+        } else if ("/quit".equalsIgnoreCase(text)) {
+            isRunning = false;
+            return true;
+        }
+        return false;
+    }
+=======
         String[] parts = text.trim().replaceAll(" +", " ").split(" ")[1].split(":");
         connect(parts[0].trim(), Integer.parseInt(parts[1].trim()));
         return true;
@@ -112,6 +126,7 @@ public class Client {
     }
     return false;
 }
+>>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
 
     public void start() throws IOException {
 
