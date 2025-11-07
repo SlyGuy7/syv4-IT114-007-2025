@@ -30,6 +30,7 @@ public enum Server {
     // connected clients
     // Use ConcurrentHashMap for thread-safe client management
     // The key is the unique Room name and the Room is the instance
+    // syv4 11/6/2025
     private final ConcurrentHashMap<String, Room> rooms = new ConcurrentHashMap<>();
     private boolean isRunning = true;
     private long nextClientId = 0;
@@ -67,6 +68,7 @@ public enum Server {
         // server listening
         info("Listening on port " + this.port);
         // Simplified client connection loop
+        // syv4 11/6/2025
         try (ServerSocket serverSocket = new ServerSocket(port)) {
             createRoom(Room.LOBBY);// create the first room (lobby)
             while (isRunning) {
