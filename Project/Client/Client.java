@@ -11,13 +11,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
+import java.util.stream.Collectors;
 import Project.Common.Command;
 import Project.Common.ConnectionPayload;
 import Project.Common.Constants;
 import Project.Common.LoggerUtil;
 import Project.Common.Payload;
 import Project.Common.PayloadType;
+import Project.Common.Phase;
+import Project.Common.PointsPayload;
+import Project.Common.ReadyPayload;
 import Project.Common.RoomAction;
 import Project.Common.RoomResultPayload;
 import Project.Common.TextFX;
@@ -49,6 +52,8 @@ public enum Client {
     private volatile boolean isRunning = true; // volatile for thread-safe visibility
     private final ConcurrentHashMap<Long, User> knownClients = new ConcurrentHashMap<Long, User>();
     private User myUser = new User();
+    private Phase currentPhase = Phase.READY;
+
     private void error(String message) {
         LoggerUtil.INSTANCE.severe(TextFX.colorize(String.format("%s", message), Color.RED));
     }
@@ -127,82 +132,134 @@ public enum Client {
      * @throws IOException
      */
     private boolean processClientCommand(String text) throws IOException {
+        System.out.println("DEBUG: Checking command: " + text); // Debug print to verify code is updating
         boolean wasCommand = false;
         if (text.startsWith(Constants.COMMAND_TRIGGER)) {
-            text = text.substring(1); // remove the /
-            // System.out.println("Checking command: " + text);
+            text = text.substring(1); // Remove the / from the command
+            
+            // Handle /connect command
             if (isConnection("/" + text)) {
                 if (myUser.getClientName() == null || myUser.getClientName().isEmpty()) {
                     LoggerUtil.INSTANCE.warning(
                             TextFX.colorize("Please set your name via /name <name> before connecting", Color.RED));
                     return true;
                 }
-                // replaces multiple spaces with a single space
-                // splits on the space after connect (gives us host and port)
-                // splits on : to get host as index 0 and port as index 1
                 String[] parts = text.trim().replaceAll(" +", " ").split(" ")[1].split(":");
                 connect(parts[0].trim(), Integer.parseInt(parts[1].trim()));
-                sendClientName(myUser.getClientName());// sync follow-up data (handshake)
+                sendClientName(myUser.getClientName());
                 wasCommand = true;
-            } else if (text.startsWith(Command.NAME.command)) {
+            }
+            // Handle /name command
+            else if (text.startsWith(Command.NAME.command)) {
                 text = text.replace(Command.NAME.command, "").trim();
                 if (text == null || text.length() == 0) {
-                    LoggerUtil.INSTANCE.warning(TextFX.colorize("This command requires a name as an argument", Color.RED));
+                    LoggerUtil.INSTANCE
+                            .warning(TextFX.colorize("This command requires a name as an argument", Color.RED));
                     return true;
                 }
-                myUser.setClientName(text);// temporary until we get a response from the server
-                LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("Name set to %s", myUser.getClientName()),
-                        Color.YELLOW));
+                myUser.setClientName(text);
+                LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("Name set to %s", myUser.getClientName()), Color.YELLOW));
                 wasCommand = true;
-            } else if (text.equalsIgnoreCase(Command.LIST_USERS.command)) {
+            }
+            // Handle /create room command
+            else if (text.startsWith(Command.CREATE_ROOM.command)) {
+                text = text.replace(Command.CREATE_ROOM.command, "").trim();
+                if (text.isEmpty()) {
+                     LoggerUtil.INSTANCE.warning(TextFX.colorize("Room name required", Color.RED));
+                     return true;
+                }
+                sendRoomAction(text, RoomAction.CREATE);
+                wasCommand = true;
+            }
+            // Handle /join room command
+            else if (text.startsWith(Command.JOIN_ROOM.command)) {
+                text = text.replace(Command.JOIN_ROOM.command, "").trim();
+                if (text.isEmpty()) {
+                     LoggerUtil.INSTANCE.warning(TextFX.colorize("Room name required", Color.RED));
+                     return true;
+                }
+                sendRoomAction(text, RoomAction.JOIN);
+                wasCommand = true;
+            }
+            // Handle /leave room command
+            else if (text.startsWith("leave")) {
+                sendRoomAction(text, RoomAction.LEAVE);
+                wasCommand = true;
+            }
+            // Handle /list users command
+            else if (text.equalsIgnoreCase(Command.LIST_USERS.command)) {
+                String message = TextFX.colorize("Known clients:\n", Color.CYAN);
                 LoggerUtil.INSTANCE.info(TextFX.colorize("Known clients:", Color.CYAN));
-                knownClients.forEach((key, value) -> {
-                    LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("%s%s", value.getDisplayName(),
-                            key == myUser.getClientId() ? " (you)" : ""), Color.CYAN));
-                });
+                message += String.join("\n", knownClients.values().stream()
+                        .map(c -> String.format("%s (ID: %s) %s %s %s Pts:%s %s",
+                                c.getClientName(),
+                                c.getClientId(),
+                                c.getClientId() == myUser.getClientId() ? " (you)" : "",
+                                c.isReady() ? "[Ready]" : "",
+                                c.didTakeTurn() ? "[Turn]" : "",
+                                c.getPoints(),
+                                c.isEliminated() ? "[Eliminated]" : ""))
+                        .collect(java.util.stream.Collectors.toList()));
+                LoggerUtil.INSTANCE.info(message);
                 wasCommand = true;
-            } else if (Command.QUIT.command.equalsIgnoreCase(text)) {
+            }
+            // Handle /ready command
+            else if (text.equalsIgnoreCase(Command.READY.command)) {
+                sendReady();
+                wasCommand = true;
+            } 
+            //syv4 11/23/25
+            // --- MILESTONE 2: PICK COMMAND ---
+            else if (text.startsWith("pick")) {
+                String choice = text.replace("pick", "").trim();
+                if (choice.equalsIgnoreCase("r") || choice.equalsIgnoreCase("p") || choice.equalsIgnoreCase("s")) {
+                    sendPick(choice);
+                } else {
+                    LoggerUtil.INSTANCE.warning(TextFX.colorize("Invalid pick. Use: /pick r, /pick p, or /pick s", Color.RED));
+                }
+                wasCommand = true;
+            }
+            // Handle quit and disconnect commands
+            else if (Command.QUIT.command.equalsIgnoreCase(text)) {
                 close();
                 wasCommand = true;
             } else if (Command.DISCONNECT.command.equalsIgnoreCase(text)) {
                 sendDisconnect();
                 wasCommand = true;
-            } else if (text.startsWith(Command.REVERSE.command)) {
-                text = text.replace(Command.REVERSE.command, "").trim();
-                sendReverse(text);
-                wasCommand = true;
-            } else if (text.startsWith(Command.CREATE_ROOM.command)) {
-                text = text.replace(Command.CREATE_ROOM.command, "").trim();
-                if (text == null || text.length() == 0) {
-                    LoggerUtil.INSTANCE.warning(TextFX.colorize("This command requires a room name as an argument", Color.RED));
-                    return true;
-                }
-                sendRoomAction(text, RoomAction.CREATE);
-                wasCommand = true;
-            } else if (text.startsWith(Command.JOIN_ROOM.command)) {
-                text = text.replace(Command.JOIN_ROOM.command, "").trim();
-                if (text == null || text.length() == 0) {
-                    LoggerUtil.INSTANCE.warning(TextFX.colorize("This command requires a room name as an argument", Color.RED));
-                    return true;
-                }
-                sendRoomAction(text, RoomAction.JOIN);
-                wasCommand = true;
-            } else if (text.startsWith(Command.LEAVE_ROOM.command) || text.startsWith("leave")) {
-                // Note: Accounts for /leave and /leaveroom variants (or anything beginning with
-                // /leave)
-                sendRoomAction(text, RoomAction.LEAVE);
-                wasCommand = true;
-            } else if (text.startsWith(Command.LIST_ROOMS.command)) {
-                text = text.replace(Command.LIST_ROOMS.command, "").trim();
-
-                sendRoomAction(text, RoomAction.LIST);
-                wasCommand = true;
             }
         }
         return wasCommand;
     }
-
     // Start Send*() methods
+    private void sendPick(String choice) throws IOException {
+        ReadyPayload rp = new ReadyPayload();
+        rp.setPayloadType(PayloadType.TURN);
+        rp.setMessage(choice);
+        sendToServer(rp);
+        LoggerUtil.INSTANCE.info(TextFX.colorize("You picked: " + choice, Color.YELLOW));
+    }
+    private void sendDoTurn(String text) throws IOException {
+        // NOTE for now using ReadyPayload as it has the necessary properties
+        // An actual turn may include other data for your project
+        ReadyPayload rp = new ReadyPayload();
+        rp.setPayloadType(PayloadType.TURN);
+        rp.setReady(true); // <- technically not needed as we'll use the payload type as a trigger
+        rp.setMessage(text);
+        sendToServer(rp);
+    }
+
+    /**
+     * Sends the client's intent to be ready.
+     * Can also be used to toggle the ready state if coded on the server-side
+     * 
+     * @throws IOException
+     */
+    private void sendReady() throws IOException {
+        ReadyPayload rp = new ReadyPayload();
+        // rp.setReady(true); // <- technically not needed as we'll use the payload type
+        // as a trigger
+        sendToServer(rp);
+    }
 
     /**
      * Sends a room action to the server
@@ -228,7 +285,7 @@ public enum Client {
                 payload.setPayloadType(PayloadType.ROOM_LIST);
                 break;
             default:
-            LoggerUtil.INSTANCE.warning(TextFX.colorize("Invalid room action", Color.RED));
+                LoggerUtil.INSTANCE.warning(TextFX.colorize("Invalid room action", Color.RED));
                 break;
         }
         sendToServer(payload);
@@ -322,21 +379,26 @@ public enum Client {
                 }
             }
         } catch (ClassCastException | ClassNotFoundException cce) {
-            LoggerUtil.INSTANCE.severe("Error reading object as specified type:",cce);
-            //cce.printStackTrace();
+            LoggerUtil.INSTANCE.severe("Error reading object as specified type:", cce);
+            // cce.printStackTrace();
         } catch (IOException e) {
             if (isRunning) {
                 LoggerUtil.INSTANCE.warning("Connection dropped");
                 e.printStackTrace();
             }
+        } catch (Exception e) {
+            LoggerUtil.INSTANCE.severe("Unexpected error in listenToServer()", e);
         } finally {
             closeServerConnection();
         }
         LoggerUtil.INSTANCE.info("listenToServer thread stopped");
     }
-
+    //syv4 11/23/25
     private void processPayload(Payload payload) {
         switch (payload.getPayloadType()) {
+            case SYNC_POINTS:
+                processPoints(payload);
+                break;
             case CLIENT_CONNECT:// unused
                 break;
             case CLIENT_ID:
@@ -365,14 +427,103 @@ public enum Client {
             case ROOM_LIST:
                 processRoomsList(payload);
                 break;
+            case PayloadType.READY:
+                processReadyStatus(payload, false);
+                break;
+            case PayloadType.SYNC_READY:
+                processReadyStatus(payload, true);
+                break;
+            case PayloadType.RESET_READY:
+                // note no data necessary as this is just a trigger
+                processResetReady();
+                break;
+            case PayloadType.PHASE:
+                processPhase(payload);
+                break;
+            case PayloadType.TURN:
+            case PayloadType.SYNC_TURN:
+                processTurn(payload);
+                break;
+            case PayloadType.RESET_TURN:
+                // note no data necessary as this is just a trigger
+                processResetTurn();
+                break;
             default:
-            LoggerUtil.INSTANCE.warning(TextFX.colorize("Unhandled payload type", Color.YELLOW));
+                LoggerUtil.INSTANCE.warning(TextFX.colorize("Unhandled payload type", Color.YELLOW));
                 break;
 
         }
     }
 
     // Start process*() methods
+    private void processPoints(Payload payload) {
+        if (payload instanceof PointsPayload) {
+            PointsPayload pp = (PointsPayload) payload;
+            if (knownClients.containsKey(pp.getClientId())) {
+                User user = knownClients.get(pp.getClientId());
+                user.setPoints(pp.getPoints()); // Updates the user's score locally
+                LoggerUtil.INSTANCE.info(String.format("Updated points for %s: %d", 
+                    user.getClientName(), user.getPoints()));
+            }
+        }
+    }
+    private void processResetTurn() {
+        knownClients.values().forEach(cp -> cp.setTookTurn(false));
+        System.out.println("Turn status reset for everyone");
+    }
+
+    private void processTurn(Payload payload) {
+        // Note: For now assuming ReadyPayload (this may be changed later)
+        if (!(payload instanceof ReadyPayload)) {
+            error("Invalid payload subclass for processTurn");
+            return;
+        }
+        ReadyPayload rp = (ReadyPayload) payload;
+        if (!knownClients.containsKey(rp.getClientId())) {
+            LoggerUtil.INSTANCE.severe(String.format("Received turn status for client id %s who is not known",
+                    rp.getClientId()));
+            return;
+        }
+        User cp = knownClients.get(rp.getClientId());
+        cp.setTookTurn(rp.isReady());
+        if (payload.getPayloadType() != PayloadType.SYNC_TURN) {
+            String message = String.format("%s %s their turn", cp.getDisplayName(),
+                    cp.didTakeTurn() ? "took" : "reset");
+            LoggerUtil.INSTANCE.info(message);
+        }
+
+    }
+
+    private void processPhase(Payload payload) {
+        currentPhase = Enum.valueOf(Phase.class, payload.getMessage());
+        System.out.println(TextFX.colorize("Current phase is " + currentPhase.name(), Color.YELLOW));
+    }
+
+    private void processResetReady() {
+        knownClients.values().forEach(cp -> cp.setReady(false));
+        System.out.println("Ready status reset for everyone");
+    }
+
+    private void processReadyStatus(Payload payload, boolean isQuiet) {
+        if (!(payload instanceof ReadyPayload)) {
+            error("Invalid payload subclass for processRoomsList");
+            return;
+        }
+        ReadyPayload rp = (ReadyPayload) payload;
+        if (!knownClients.containsKey(rp.getClientId())) {
+            LoggerUtil.INSTANCE.severe(String.format("Received ready status [%s] for client id %s who is not known",
+                    rp.isReady() ? "ready" : "not ready", rp.getClientId()));
+            return;
+        }
+        User cp = knownClients.get(rp.getClientId());
+        cp.setReady(rp.isReady());
+        if (!isQuiet) {
+            System.out.println(
+                    String.format("%s is %s", cp.getDisplayName(),
+                            rp.isReady() ? "ready" : "not ready"));
+        }
+    }
+
     private void processRoomsList(Payload payload) {
         if (!(payload instanceof RoomResultPayload)) {
             error("Invalid payload subclass for processRoomsList");
@@ -388,7 +539,7 @@ public enum Client {
         }
         LoggerUtil.INSTANCE.info(TextFX.colorize("Room Results:", Color.PURPLE));
         LoggerUtil.INSTANCE.info(
-                String.join("\n", rooms));
+                String.join(System.lineSeparator(), rooms));
     }
 
     private void processClientData(Payload payload) {
@@ -410,8 +561,9 @@ public enum Client {
         } else if (knownClients.containsKey(payload.getClientId())) {
             User disconnectedUser = knownClients.remove(payload.getClientId());
             if (disconnectedUser != null) {
-                LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("%s disconnected", disconnectedUser.getDisplayName()),
-                        Color.RED));
+                LoggerUtil.INSTANCE
+                        .info(TextFX.colorize(String.format("%s disconnected", disconnectedUser.getDisplayName()),
+                                Color.RED));
             }
         }
 
@@ -483,8 +635,8 @@ public enum Client {
                 }
             }
         } catch (IOException ioException) {
-            LoggerUtil.INSTANCE.severe("Error in listentToInput()",ioException);
-            //ioException.printStackTrace();
+            LoggerUtil.INSTANCE.severe("Error in listenToInput()", ioException);
+            // ioException.printStackTrace();
         }
         LoggerUtil.INSTANCE.info("listenToInput thread stopped");
     }
@@ -527,7 +679,7 @@ public enum Client {
             }
         } catch (IOException e) {
             e.printStackTrace();
-            //LoggerUtil.INSTANCE.severe("Socket Error", e);
+            // LoggerUtil.INSTANCE.severe("Socket Error", e);
         }
     }
 

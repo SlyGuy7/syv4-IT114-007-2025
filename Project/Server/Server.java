@@ -121,12 +121,25 @@ public enum Server {
      * @return true if it was created and false if it wasn't
      * @throws DuplicateRoomException
      */
+/**
+     * Attempts to create a new Room and add it to the tracked rooms collection
+     * * @param name Unique name of the room
+     * @return true if it was created and false if it wasn't
+     * @throws DuplicateRoomException
+     */
     protected void createRoom(String name) throws DuplicateRoomException {
         final String nameCheck = name.toLowerCase();
         if (rooms.containsKey(nameCheck)) {
             throw new DuplicateRoomException(String.format("Room %s already exists", name));
         }
-        Room room = new Room(name);
+        
+        Room room;
+        if (name.equalsIgnoreCase(Room.LOBBY)) {
+            room = new Room(name);
+        } else {
+            room = new GameRoom(name);
+        }
+        
         rooms.put(nameCheck, room);
         info(String.format("Created new Room %s", name));
     }

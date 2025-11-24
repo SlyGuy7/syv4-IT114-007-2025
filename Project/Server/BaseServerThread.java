@@ -5,6 +5,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.Socket;
 
+import Project.Common.LoggerUtil;
 import Project.Common.Payload;
 import Project.Common.User;
 
@@ -108,23 +109,27 @@ public abstract class BaseServerThread extends Thread {
      * @param payload
      * @return true if no errors were encountered
      */
-    protected boolean sendToClient(Payload payload) {
-        if (!isRunning) {
-            return true;
-        }
-        try {
-            info("Sending to client: " + payload);
-            out.writeObject(payload);
-            out.flush();
-            return true;
-        } catch (IOException e) {
-            info("Error sending message to client (most likely disconnected)");
-            // comment this out to inspect the stack trace
-            // e.printStackTrace();
-            cleanup();
-            return false;
-        }
+    
+//syv4 11/23/25
+/**
+ * Sends the payload to the connected client.
+ * This is the lowest-level method for network transmission.
+ * * @param payload The object to send
+ * @return true if successful
+ */
+protected boolean sendToClient(Payload payload) {
+    try {
+        // 'out' is the ObjectOutputStream connected to the client
+        out.writeObject(payload);
+        out.flush();
+        return true;
+    } catch (java.io.IOException e) {
+        // Logging the failure here prevents the Room from crashing the main server loop
+        LoggerUtil.INSTANCE.warning(String.format("Failed to send payload to %s: %s", 
+            getDisplayName(), e.getMessage()));
+        return false; 
     }
+}
 
     /**
      * Terminates the server-side of the connection
