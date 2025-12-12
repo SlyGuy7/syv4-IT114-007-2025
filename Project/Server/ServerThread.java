@@ -5,24 +5,27 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import Project.Common.TextFX.Color;
+import Project.Common.TimerPayload;
+import Project.Common.TimerType;
 import Project.Common.ConnectionPayload;
 import Project.Common.Constants;
 import Project.Common.LoggerUtil;
 import Project.Common.Payload;
 import Project.Common.PayloadType;
 import Project.Common.Phase;
+import Project.Common.PointsPayload;
 import Project.Common.ReadyPayload;
 import Project.Common.RoomAction;
 import Project.Common.RoomResultPayload;
 import Project.Common.TextFX;
-import Project.Common.User;
 
 /**
  * A server-side representation of a single client
  */
 public class ServerThread extends BaseServerThread {
     private Consumer<ServerThread> onInitializationComplete; // callback to inform when this object is ready
-    private User user = new User();
+    private int points;
+
     /**
      * A wrapper method so we don't need to keep typing out the long/complex sysout
      * line inside
@@ -56,6 +59,38 @@ public class ServerThread extends BaseServerThread {
     }
 
     // Start Send*() Methods
+    /**
+     * Syncs a specific client's points
+     * 
+     * @param clientId
+     * @param points
+     * @return
+     */
+    public boolean sendPlayerPoints(long clientId, int points) {
+    PointsPayload rp = new PointsPayload();
+    rp.setPoints(points);
+    rp.setClientId(clientId); // The ID of the player whose score changed
+    return sendToClient(rp);
+}
+
+    public boolean sendGameEvent(String str) {
+        return sendMessage(Constants.GAME_EVENT_CHANNEL, str);
+    }
+
+    /**
+     * Syncs the current time of a specific TimerType
+     * 
+     * @param timerType
+     * @param time
+     * @return
+     */
+    public boolean sendCurrentTime(TimerType timerType, int time) {
+        TimerPayload tp = new TimerPayload();
+        tp.setTime(time);
+        tp.setTimerType(timerType);
+        return sendToClient(tp);
+    }
+
     public boolean sendResetTurnStatus() {
         ReadyPayload rp = new ReadyPayload();
         rp.setPayloadType(PayloadType.RESET_TURN);
@@ -125,7 +160,7 @@ public class ServerThread extends BaseServerThread {
     }
 
     protected boolean sendResetUserList() {
-        return sendClientInfo(Constants.DEFAULT_CLIENT_ID, null, RoomAction.JOIN);
+        return sendClientInfo(Constants.DEFAULT_CLIENT_ID, null, null, RoomAction.JOIN);
     }
 
     /**
@@ -136,8 +171,8 @@ public class ServerThread extends BaseServerThread {
      * @param action     RoomAction of Join or Leave
      * @return true for successful send
      */
-    protected boolean sendClientInfo(long clientId, String clientName, RoomAction action) {
-        return sendClientInfo(clientId, clientName, action, false);
+    protected boolean sendClientInfo(long clientId, String clientName, String roomName, RoomAction action) {
+        return sendClientInfo(clientId, clientName, roomName, action, false);
     }
 
     /**
@@ -150,7 +185,8 @@ public class ServerThread extends BaseServerThread {
      *                   sync)
      * @return true for successful send
      */
-    protected boolean sendClientInfo(long clientId, String clientName, RoomAction action, boolean isSync) {
+    protected boolean sendClientInfo(long clientId, String clientName, String roomName, RoomAction action,
+            boolean isSync) {
         ConnectionPayload payload = new ConnectionPayload();
         switch (action) {
             case JOIN:
@@ -167,6 +203,7 @@ public class ServerThread extends BaseServerThread {
         }
         payload.setClientId(clientId);
         payload.setClientName(clientName);
+        payload.setMessage(roomName);
         return sendToClient(payload);
     }
 
@@ -201,9 +238,9 @@ public class ServerThread extends BaseServerThread {
     }
 
     // End Send*() Methods
-    //syv4 11/23/25
     @Override
     protected void processPayload(Payload incoming) {
+
         switch (incoming.getPayloadType()) {
             case CLIENT_CONNECT:
                 setClientName(((ConnectionPayload) incoming).getClientName().trim());
@@ -225,7 +262,8 @@ public class ServerThread extends BaseServerThread {
                 currentRoom.handleJoinRoom(this, incoming.getMessage());
                 break;
             case ROOM_LEAVE:
-                currentRoom.handleJoinRoom(this, Room.LOBBY);
+                info("Leaving room");
+                currentRoom.handleJoinRoom(this, Constants.LOBBY);
                 break;
             case ROOM_LIST:
                 currentRoom.handleListRooms(this, incoming.getMessage());
@@ -240,40 +278,78 @@ public class ServerThread extends BaseServerThread {
                 }
                 break;
             case TURN:
-                // no data needed as the intent will be used as the trigger
+            case TURN_ACTION:
                 try {
-                    // cast to GameRoom as the subclass will handle all Game logic
+                    LoggerUtil.INSTANCE.info(String.format("SERVER DEBUG: Client %d received TURN_ACTION with move: %s", 
+                    this.getClientId(), incoming.getMessage()));
                     ((GameRoom) currentRoom).handleTurnAction(this, incoming.getMessage());
                 } catch (Exception e) {
+                    LoggerUtil.INSTANCE.severe("Error handling turn action", e);
                     sendMessage(Constants.DEFAULT_CLIENT_ID, "You must be in a GameRoom to do a turn");
                 }
-                break;
-            default:
-                LoggerUtil.INSTANCE.warning(TextFX.colorize("Unknown payload type received", Color.RED));
-                break;
-        }
-    }
-
+                break;}
+            }
     // limited user data exposer
-    public boolean isReady() {
+    protected boolean isReady() {
         return this.user.isReady();
     }
 
-    public void setReady(boolean isReady) {
+    protected void setReady(boolean isReady) {
         this.user.setReady(isReady);
     }
 
-    public boolean didTakeTurn() {
+    protected boolean didTakeTurn() {
         return this.user.didTakeTurn();
     }
 
-    public void setTookTurn(boolean tookTurn) {
+    protected void setTookTurn(boolean tookTurn) {
         this.user.setTookTurn(tookTurn);
     }
+
+    public int getPoints() {
+    return this.points;
+    }
+
+    public void changePoints(int amount) {
+    this.points += amount;
+    if (this.points < 0) {
+        this.points = 0;} // Prevent negative points
+    }   
 
     @Override
     protected void onInitialized() {
         // once receiving the desired client name the object is ready
         onInitializationComplete.accept(this);
     }
+    // --- RPS Game Specifics ---
+    private String currentChoice = null;
+    private boolean takenTurn = false;
+    public String getCurrentChoice() {
+        return currentChoice;
+    }
+
+    public void setCurrentChoice(String currentChoice) {
+        this.currentChoice = currentChoice;
+    }
+    public void setTakenTurn(boolean taken) { this.takenTurn = taken; }
+/**
+ * Generic method to send any Payload object, setting the sender's ID.
+ * This satisfies the requirement from the Room's broadcast method.
+ * * @param senderId The ID of the client sending the message (or -1/DEFAULT_CLIENT_ID for server)
+ * @param payload The Payload object to send (e.g., ReadyPayload, ConnectionPayload)
+ * @return true if the send was successful, false otherwise
+ */
+public boolean sendMessage(long senderId, Payload payload) {
+    // 1. Set the sender's ID onto the Payload
+    payload.setClientId(senderId); 
+    
+    // 2. Use your core sending logic (assuming it's named 'sendToClient')
+    // If your core sender is named 'sendPayload', use that instead.
+    return sendToClient(payload); 
+}
+
+public void sendSelfPoints(int points2) {
+    // TODO Auto-generated method stub
+    throw new UnsupportedOperationException("Unimplemented method 'sendSelfPoints'");
+}
 }

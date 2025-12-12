@@ -7,10 +7,14 @@ import java.util.stream.Collectors;
 
 import Project.Common.Constants;
 import Project.Common.LoggerUtil;
+import Project.Common.Payload;
+import Project.Common.PayloadType;
 import Project.Common.Phase;
+import Project.Common.ReadyPayload;
 import Project.Common.TimedEvent;
-import Project.Exceptions.NotReadyException;
-import Project.Exceptions.PhaseMismatchException;
+import Project.Common.TimerType;
+import Project.Exceptions.MissingCurrentPlayerException;
+import Project.Exceptions.NotPlayersTurnException;
 import Project.Exceptions.PlayerNotFoundException;
 
 public class GameRoom extends BaseGameRoom {
@@ -20,231 +24,274 @@ public class GameRoom extends BaseGameRoom {
 
     // used for granular turn handling (usually turn-order turns)
     private TimedEvent turnTimer = null;
+    private List<ServerThread> turnOrder = new ArrayList<>();
+    private long currentTurnClientId = Constants.DEFAULT_CLIENT_ID;
     private int round = 0;
-
-    // Stores player choices for the current round
-    private java.util.concurrent.ConcurrentHashMap<Long, String> playerChoices = new java.util.concurrent.ConcurrentHashMap<>();
-    // Stores player points
-    private java.util.concurrent.ConcurrentHashMap<Long, Integer> playerPoints = new java.util.concurrent.ConcurrentHashMap<>();
-    // Stores elimination status
-    private java.util.concurrent.ConcurrentHashMap<Long, Boolean> eliminatedPlayers = new java.util.concurrent.ConcurrentHashMap<>();
+    
+    // NEW: Host and Setting Tracking
+    private long hostId = Constants.DEFAULT_CLIENT_ID; 
+    private boolean isRPS5Enabled = false; 
 
     public GameRoom(String name) {
         super(name);
     }
-    // syv4 11/23/25
+
     /** {@inheritDoc} */
     @Override
     protected void onClientAdded(ServerThread sp) {
-        // sync GameRoom state to new client
-        syncCurrentPhase(sp);
-        syncReadyStatus(sp);
-        syncTurnStatus(sp);
+        // NEW: Assign Host (First player to join)
+        if (hostId == Constants.DEFAULT_CLIENT_ID) {
+            hostId = sp.getClientId();
+        }
+        
+        try {
+            // sync GameRoom state to new client
+            syncCurrentPhase(sp);
+            
+            // sync only what's necessary for the specific phase
+            syncReadyStatus(sp);
+            if (currentPhase != Phase.READY) {
+                syncTurnStatus(sp); 
+                syncPlayerPoints(sp);
+            }
+        } catch (Exception e) {
+            LoggerUtil.INSTANCE.severe("Crash in onClientAdded", e);
+            e.printStackTrace(); 
+        }
     }
 
     /** {@inheritDoc} */
     @Override
+    // syv4 12/11/25
     protected void onClientRemoved(ServerThread sp) {
-        // added after Summer 2024 Demo
-        // Stops the timers so room can clean up
         LoggerUtil.INSTANCE.info("Player Removed, remaining: " + clientsInRoom.size());
+        long removedClient = sp.getClientId();
+        turnOrder.removeIf(player -> player.getClientId() == sp.getClientId());
+        
+        // NEW: Reassign Host if Host leaves
+        if (removedClient == hostId && !clientsInRoom.isEmpty()) {
+            hostId = clientsInRoom.keySet().iterator().next(); // Assign next available player
+            sendGameEvent("Host left. New host assigned.");
+        }
 
         if (clientsInRoom.isEmpty()) {
+            hostId = Constants.DEFAULT_CLIENT_ID; // Reset host
             resetReadyTimer();
             resetTurnTimer();
             resetRoundTimer();
             onSessionEnd();
+        } else if (removedClient == currentTurnClientId) {
+            onTurnStart();
         }
+    }
+
+    // --- NEW: RPS-5 Toggle Logic ---
+    public synchronized void handleToggleRPS5(ServerThread client) {
+        // SECURITY CHECK: Verify the sender is the host
+        if (client.getClientId() != hostId) {
+            client.sendMessage(Constants.DEFAULT_CLIENT_ID, "Only the host can change settings.");
+            return; 
+        }
+
+        if (currentPhase != Phase.READY) {
+            client.sendMessage(Constants.DEFAULT_CLIENT_ID, "You can only change settings during the Ready phase.");
+            return;
+        }
+
+        isRPS5Enabled = !isRPS5Enabled;
+        sendGameEvent("RPS-5 Mode is now " + (isRPS5Enabled ? "ENABLED" : "DISABLED"));
     }
 
     // timer handlers
     private void startRoundTimer() {
         roundTimer = new TimedEvent(30, () -> onRoundEnd());
-        roundTimer.setTickCallback((time) -> System.out.println("Round Time: " + time));
-    }
+        roundTimer.setTickCallback((time) -> {
+            sendCurrentTime(TimerType.ROUND, time);
+        });
+    }    
 
     private void resetRoundTimer() {
         if (roundTimer != null) {
             roundTimer.cancel();
             roundTimer = null;
+            sendCurrentTime(TimerType.ROUND, -1);
         }
     }
 
     private void startTurnTimer() {
         turnTimer = new TimedEvent(30, () -> onTurnEnd());
-        turnTimer.setTickCallback((time) -> System.out.println("Turn Time: " + time));
+        turnTimer.setTickCallback((time) -> {
+            sendCurrentTime(TimerType.TURN, time);
+        });
+    }
+    
+    private void sendCurrentTime(TimerType timerType, int time) {
+        Payload timePayload = new Payload();
+        timePayload.setPayloadType(PayloadType.TIME);
+        timePayload.setTime(time);
+        timePayload.setTimerType(timerType);
+        sendMessage(null, timePayload);
     }
 
     private void resetTurnTimer() {
         if (turnTimer != null) {
             turnTimer.cancel();
             turnTimer = null;
+            sendCurrentTime(TimerType.TURN, -1);
         }
     }
-    // end timer handlers
 
     // lifecycle methods
 
-    // syv4 11/23/25
-    /** {@inheritDoc} */
     @Override
     protected void onSessionStart() {
         LoggerUtil.INSTANCE.info("onSessionStart() start");
-        round = 0;
         changePhase(Phase.IN_PROGRESS);
+        currentTurnClientId = Constants.DEFAULT_CLIENT_ID;
+        setTurnOrder();
+        round = 0;
         LoggerUtil.INSTANCE.info("onSessionStart() end");
         onRoundStart();
     }
 
-    //syv4 11/23/25
-/** {@inheritDoc} */
     @Override
     protected void onRoundStart() {
         LoggerUtil.INSTANCE.info("onRoundStart() start");
         resetRoundTimer();
-        resetTurnStatus();
+        resetTurnStatus(); 
         
-        playerChoices.clear();
-
+        clientsInRoom.values().forEach(client -> {
+            client.setCurrentChoice(null); 
+        });
+        
         round++;
-        relay(null, "Round " + round + " Started! Pick r, p, or s");
-        startRoundTimer();
+        sendGameEvent(String.format("Round %d has started", round));
         LoggerUtil.INSTANCE.info("onRoundStart() end");
-        // Note: no turn lifecycle used here
-        // Users do their actions in between roundStart and roundEnd
+        startRoundTimer();
     }
 
-    /** {@inheritDoc} */
     @Override
-    protected void onTurnStart() {
-        LoggerUtil.INSTANCE.info("onTurnStart() start");
-        resetTurnTimer();
+    protected void onTurnStart() {}
 
-        startTurnTimer();
-        LoggerUtil.INSTANCE.info("onTurnStart() end");
-    }
-
-    // Note: logic between Turn Start and Turn End is typically handled via timers
-    // and user interaction
-    /** {@inheritDoc} */
     @Override
     protected void onTurnEnd() {
-        LoggerUtil.INSTANCE.info("onTurnEnd() start");
-        resetTurnTimer(); // reset timer if turn ended without the time expiring
+        LoggerUtil.INSTANCE.info("onTurnEnd() start (Turn Timer Expired)");
+        resetTurnTimer(); 
+        onRoundEnd();
         LoggerUtil.INSTANCE.info("onTurnEnd() end");
     }
 
-    // Note: logic between Round Start and Round End is typically handled via timers
-    // and user interaction
-    //syv4 11/23/25
-/** {@inheritDoc} */
-    @Override
     protected void onRoundEnd() {
         LoggerUtil.INSTANCE.info("onRoundEnd() start");
         resetRoundTimer();
 
-        // 1. Eliminate players who didn't pick
-        clientsInRoom.values().stream()
-            .filter(c -> c.isReady() && !eliminatedPlayers.getOrDefault(c.getClientId(), false))
-            .forEach(c -> {
-                if (!playerChoices.containsKey(c.getClientId())) {
-                    eliminatedPlayers.put(c.getClientId(), true);
-                    c.sendMessage(Constants.DEFAULT_CLIENT_ID, "You were eliminated for not picking.");
-                }
-            });
+        calculateRoundResults();
 
-        // 2. Get Active Players
-        List<Long> activePlayers = clientsInRoom.keySet().stream()
-            .filter(id -> !eliminatedPlayers.getOrDefault(id, false) && playerChoices.containsKey(id))
-            .sorted()
-            .collect(Collectors.toList());
-
-        StringBuilder summary = new StringBuilder("Round Results:\n");
-
-        // 3. Round Robin Battles (Clockwise: A vs B, B vs C, C vs A)
-        if (activePlayers.size() > 1) {
-            for (int i = 0; i < activePlayers.size(); i++) {
-                Long p1Id = activePlayers.get(i);
-                Long p2Id = activePlayers.get((i + 1) % activePlayers.size()); // Wrap around to first player
-
-                String c1 = playerChoices.get(p1Id);
-                String c2 = playerChoices.get(p2Id);
-                
-                int result = compareRPS(c1, c2);
-                String p1Name = clientsInRoom.get(p1Id).getClientName();
-                String p2Name = clientsInRoom.get(p2Id).getClientName();
-
-                if (result == 1) { // P1 wins
-                    addPoints(p1Id, 1);
-                    eliminatedPlayers.put(p2Id, true); // P2 lost defense
-                    summary.append(String.format("%s (%s) beats %s (%s)\n", p1Name, c1, p2Name, c2));
-                } else if (result == -1) { // P2 wins
-                    addPoints(p2Id, 1);
-                    eliminatedPlayers.put(p1Id, true); // P1 lost attack
-                    summary.append(String.format("%s (%s) lost to %s (%s)\n", p1Name, c1, p2Name, c2));
-                } else {
-                    summary.append(String.format("%s (%s) tied with %s (%s)\n", p1Name, c1, p2Name, c2));
-                }
-            }
-        }
-
-        relay(null, summary.toString());
-
-        // 4. Check Game Over (Last Man Standing)
-        long survivors = clientsInRoom.keySet().stream()
-            .filter(id -> !eliminatedPlayers.getOrDefault(id, false)).count();
-
-        if (survivors <= 1) {
+        final int MAX_ROUNDS = 5; 
+        if (round >= MAX_ROUNDS) { 
+            sendGameEvent("Game Over! Final scores calculated.");
             onSessionEnd();
         } else {
-            // Start next round automatically
             onRoundStart();
         }
     }
+    // syv4 12/11/25
+    private void calculateRoundResults() {
+        List<ServerThread> players = clientsInRoom.values().stream()
+                .filter(ServerThread::isReady) 
+                .collect(Collectors.toList());
 
-    // 1 = p1 wins, -1 = p2 wins, 0 = tie
-    private int compareRPS(String p1, String p2) {
-        if (p1.equals(p2)) return 0;
-        if ((p1.equals("r") && p2.equals("s")) || 
-            (p1.equals("p") && p2.equals("r")) || 
-            (p1.equals("s") && p2.equals("p"))) return 1;
-        return -1;
+        if (players.size() < 2) {
+            sendGameEvent("Not enough ready players to calculate results.");
+            return;
+        }
+        if (players.size() > 2) {
+            LoggerUtil.INSTANCE.warning("More than 2 players found, only calculating results for the first two.");
+        }
+
+        ServerThread p1 = players.get(0);
+        ServerThread p2 = players.get(1);
+
+        String c1 = p1.getCurrentChoice();
+        String c2 = p2.getCurrentChoice();
+
+        if (c1 == null) c1 = "NONE";
+        if (c2 == null) c2 = "NONE";
+
+        String resultMessage;
+        
+        if (c1.equalsIgnoreCase(c2)) {
+            resultMessage = String.format("Round %d: It's a TIE! Both chose %s", round, c1);
+        } else if (doesABeatB(c1, c2)) {
+            resultMessage = String.format("Round %d: %s (%s) beats %s (%s)!",
+                    round, p1.getDisplayName(), c1, p2.getDisplayName(), c2);
+            p1.changePoints(1); // Standardized to 1 point
+        } else {
+            resultMessage = String.format("Round %d: %s (%s) beats %s (%s)!",
+                    round, p2.getDisplayName(), c2, p1.getDisplayName(), c1);
+            p2.changePoints(1);
+        }
+
+        sendGameEvent(resultMessage);
+        
+        // NEW: Broadcast scores to everyone (including self-update)
+        clientsInRoom.values().forEach(sp -> {
+            sendPlayerPoints(sp);
+            sp.sendSelfPoints(sp.getPoints()); // Assuming you added sendSelfPoints to ServerThread
+        });
     }
-    //syv4 11/23/25
-    private void addPoints(long clientId, int points) {
-        int newScore = playerPoints.getOrDefault(clientId, 0) + points;
-        playerPoints.put(clientId, newScore);
-        
-        // Create PointsPayload and send to everyone
-        Project.Common.PointsPayload pp = new Project.Common.PointsPayload();
-        pp.setClientId(clientId);
-        pp.setPoints(newScore);
-        
-        clientsInRoom.values().forEach(c -> c.sendToClient(pp));
-    }   
 
-    //syv4 11/23/25
-    /** {@inheritDoc} */
+    // --- NEW: RPS-5 Battle Logic ---
+    private boolean doesABeatB(String a, String b) {
+        a = a.toUpperCase();
+        b = b.toUpperCase();
+
+        // Standard RPS
+        if (a.equals("ROCK") && (b.equals("SCISSORS") || b.equals("LIZARD"))) return true;
+        if (a.equals("PAPER") && (b.equals("ROCK") || b.equals("SPOCK"))) return true;
+        if (a.equals("SCISSORS") && (b.equals("PAPER") || b.equals("LIZARD"))) return true;
+
+        // Extra RPS-5 Options
+        if (a.equals("LIZARD") && (b.equals("SPOCK") || b.equals("PAPER"))) return true;
+        if (a.equals("SPOCK") && (b.equals("SCISSORS") || b.equals("ROCK"))) return true;
+
+        return false;
+    }
+
     @Override
     protected void onSessionEnd() {
         LoggerUtil.INSTANCE.info("onSessionEnd() start");
-        
-        // [In a full implementation, the scoreboard would be relayed here]
-        
-        // 1. Reset Player Data (Server-side cleanup)
+        turnOrder.clear();
+        currentTurnClientId = Constants.DEFAULT_CLIENT_ID;
         resetReadyStatus();
         resetTurnStatus();
-        eliminatedPlayers.clear();
-        playerChoices.clear();
-        playerPoints.clear(); // Resets the points
-        
-        // 2. Set Phase for New Ready Check
         changePhase(Phase.READY);
         LoggerUtil.INSTANCE.info("onSessionEnd() end");
     }
-    // end lifecycle methods
 
-    // send/sync data to ServerThread(s)
+    // send/sync data methods
+    private void syncPlayerPoints(ServerThread incomingClient) {
+        clientsInRoom.values().forEach(serverUser -> {
+            if (serverUser.getClientId() != incomingClient.getClientId()) {
+                boolean failedToSync = !incomingClient.sendPlayerPoints(serverUser.getClientId(),
+                        serverUser.getPoints());
+                if (failedToSync) {
+                     disconnect(serverUser);
+                }
+            }
+        });
+    }
+
+    private void sendPlayerPoints(ServerThread sp) {
+        clientsInRoom.values().removeIf(spInRoom -> {
+            boolean failedToSend = !spInRoom.sendPlayerPoints(sp.getClientId(), sp.getPoints());
+            if (failedToSend) {
+                removeClient(spInRoom);
+            }
+            return failedToSend;
+        });
+    }
+
     private void sendResetTurnStatus() {
         clientsInRoom.values().forEach(spInRoom -> {
             boolean failedToSend = !spInRoom.sendResetTurnStatus();
@@ -270,17 +317,12 @@ public class GameRoom extends BaseGameRoom {
                 boolean failedToSync = !incomingClient.sendTurnStatus(serverUser.getClientId(),
                         serverUser.didTakeTurn(), true);
                 if (failedToSync) {
-                    LoggerUtil.INSTANCE.warning(
-                            String.format("Removing disconnected %s from list", serverUser.getDisplayName()));
                     disconnect(serverUser);
                 }
             }
         });
     }
 
-    // end send data to ServerThread(s)
-
-    // misc methods
     private void resetTurnStatus() {
         clientsInRoom.values().forEach(sp -> {
             sp.setTookTurn(false);
@@ -288,71 +330,155 @@ public class GameRoom extends BaseGameRoom {
         sendResetTurnStatus();
     }
 
+    private void setTurnOrder() {
+        turnOrder.clear();
+        turnOrder = clientsInRoom.values().stream().filter(ServerThread::isReady).collect(Collectors.toList());
+        Collections.shuffle(turnOrder);
+    }
+
     private void checkAllTookTurn() {
         int numReady = clientsInRoom.values().stream()
                 .filter(sp -> sp.isReady())
                 .toList().size();
         int numTookTurn = clientsInRoom.values().stream()
-                // ensure to verify the isReady part since it's against the original list
                 .filter(sp -> sp.isReady() && sp.didTakeTurn())
                 .toList().size();
         if (numReady == numTookTurn) {
-            relay(null,
+            sendGameEvent(
                     String.format("All players have taken their turn (%d/%d) ending the round", numTookTurn, numReady));
             onRoundEnd();
         }
     }
 
-    // start check methods
+    // --- NEW: Validation and Turn Handling ---
+    
+    // Helper method to determine if a specific move is allowed right now
+    private boolean isValidMove(String move) {
+        if (move == null) return false;
+        move = move.toUpperCase();
+        boolean isStandard = move.equals("ROCK") || move.equals("PAPER") || move.equals("SCISSORS");
+        boolean isExtra = move.equals("LIZARD") || move.equals("SPOCK");
 
-    // end check methods
+        // 1. If it's a standard move, it's always allowed
+        if (isStandard) return true;
 
-    // receive data from ServerThread (GameRoom specific)
+        // 2. If it's an extra move, check the conditions
+        if (isExtra) {
+            // Feature must be enabled
+            if (!isRPS5Enabled) return false; 
 
-    /**
-     * Handles the turn action from the client.
-     * 
-     * @param currentUser
-     * @param exampleText (arbitrary text from the client, can be used for
-     *                    additional actions or information)
-     */
-/**
-     * Handles the Rock-Paper-Scissors turn action.
-     * @param currentUser The player making the move
-     * @param choice The move ("r", "p", or "s")
-     */
-    //syv4 11/23/25
-    protected void handleTurnAction(ServerThread currentUser, String choice) {
+            // OPTION 2 LOGIC: Only activate if 3 or fewer players remain
+            long activePlayerCount = clientsInRoom.values().stream().filter(ServerThread::isReady).count();
+            if (activePlayerCount > 3) {
+                return false; // Too many players, stick to standard RPS
+            }
+            
+            return true; // RPS-5 enabled AND player count <= 3
+        }
+
+        return false; // Unknown command
+    }
+
+    // receive data from ServerThread
+    public synchronized void handleReady(ServerThread client) {
+        boolean newReadyStatus = !client.isReady(); 
+        client.setReady(newReadyStatus);
+        
+        ReadyPayload rp = new ReadyPayload();
+        rp.setPayloadType(PayloadType.SYNC_READY);
+        rp.setClientId(client.getClientId());
+        rp.setReady(newReadyStatus);
+        
+        sendMessage(client, rp); 
+
+        LoggerUtil.INSTANCE.info(String.format("Client %s is now %s", 
+        client.getDisplayName(), 
+        newReadyStatus ? "READY" : "NOT READY"));
+        
+        checkStartGame();
+    }
+    
+    private void checkStartGame() {
+        final int MIN_PLAYERS = 3; 
+
+        List<ServerThread> players = clientsInRoom.values().stream()
+                .collect(Collectors.toList());
+
+        long readyCount = players.stream()
+                .filter(ServerThread::isReady)
+                .count();
+        
+        if (players.size() >= MIN_PLAYERS && readyCount == players.size()) {
+            if (currentPhase == Phase.READY) {
+                LoggerUtil.INSTANCE.info(String.format("All %d players are ready. Starting session.", players.size()));
+                onSessionStart();
+            } else {
+                LoggerUtil.INSTANCE.warning("Attempted to start game but not in READY phase.");
+            }
+        } else {
+            LoggerUtil.INSTANCE.info(String.format("Waiting for players. Ready: %d/%d (Min: %d)", 
+                readyCount, players.size(), MIN_PLAYERS));
+        }
+    }
+
+    @Override
+    // syv4 12/11/25
+    protected void handleTurnAction(ServerThread currentUser, String move) {
+        // Basic Checks
         try {
             checkPlayerInRoom(currentUser);
             checkCurrentPhase(currentUser, Phase.IN_PROGRESS);
             checkIsReady(currentUser);
-
-            // Check if player is eliminated
-            if (eliminatedPlayers.getOrDefault(currentUser.getClientId(), false)) {
-                currentUser.sendMessage(Constants.DEFAULT_CLIENT_ID, "You are eliminated and cannot pick.");
-                return;
-            }
-
+            
             if (currentUser.didTakeTurn()) {
                 currentUser.sendMessage(Constants.DEFAULT_CLIENT_ID, "You have already taken your turn this round");
                 return;
             }
 
-            // Store the choice (r, p, or s)
-            if (choice != null && (choice.equalsIgnoreCase("r") || choice.equalsIgnoreCase("p") || choice.equalsIgnoreCase("s"))) {
-                playerChoices.put(currentUser.getClientId(), choice.toLowerCase());
+            // --- NEW: Validation Check ---
+            if (isValidMove(move)) {
+                currentUser.setCurrentChoice(move);
                 currentUser.setTookTurn(true);
-                // Tell others they picked (but hide WHAT they picked by sending true/false status)
-                sendTurnStatus(currentUser, true); 
+
+                sendGameEvent(String.format("%s made a choice", currentUser.getDisplayName()));
+                sendTurnStatus(currentUser, true);
+
                 checkAllTookTurn();
             } else {
-                currentUser.sendMessage(Constants.DEFAULT_CLIENT_ID, "Invalid choice. Please pick r, p, or s.");
+                currentUser.sendMessage(Constants.DEFAULT_CLIENT_ID, "Invalid Move! LIZARD/SPOCK are only available when enabled and player count is 3 or less.");
             }
 
         } catch (Exception e) {
             LoggerUtil.INSTANCE.severe("handleTurnAction exception", e);
         }
     }
-    // end receive data from ServerThread (GameRoom specific)
+    // syv4 12/11/25
+    private void sendGameEvent(String message) {
+        clientsInRoom.values().forEach(sp -> {
+            sp.sendMessage(Constants.DEFAULT_CLIENT_ID, message);
+        });
+    }
+
+    @Override
+    protected void checkPlayerInRoom(ServerThread client) {
+        if (!clientsInRoom.containsKey(client.getClientId())) {
+            throw new RuntimeException("Player not in room");
+        }
+    }
+
+    @Override
+    protected void checkCurrentPhase(ServerThread client, Phase requiredPhase) {
+        if (currentPhase != requiredPhase) {
+            client.sendMessage(Constants.DEFAULT_CLIENT_ID, "Wrong phase! Current phase is: " + currentPhase);
+            throw new RuntimeException("Wrong phase");
+        }
+    }
+
+    @Override
+    protected void checkIsReady(ServerThread client) {
+        if (!client.isReady()) {
+            client.sendMessage(Constants.DEFAULT_CLIENT_ID, "You are not ready!");
+            throw new RuntimeException("Player not ready");
+        }
+    }
 }

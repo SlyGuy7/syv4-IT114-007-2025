@@ -14,9 +14,10 @@ public class ReadyPayload extends Payload {
     public void setReady(boolean isReady) {
         this.isReady = isReady;
     }
-    // syv4 11/23/25
+    
+    // toString helps with debugging server logs
     @Override
     public String toString() {
-        return super.toString() + String.format(" isReady [%s]", isReady ? "ready" : "not ready");
+        return super.toString() + " - Ready: " + isReady;
     }
 }

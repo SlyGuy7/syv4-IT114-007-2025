@@ -5,13 +5,24 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
+
+import Project.Client.Interfaces.IClientEvents;
+import Project.Client.Interfaces.IConnectionEvents;
+import Project.Client.Interfaces.IMessageEvents;
+import Project.Client.Interfaces.IPhaseEvent;
+import Project.Client.Interfaces.IPointsEvent;
+import Project.Client.Interfaces.IReadyEvent;
+import Project.Client.Interfaces.IRoomEvents;
+import Project.Client.Interfaces.ITimeEvents;
+import Project.Client.Interfaces.ITurnEvent;
+import Project.Client.Views.GameEventsView;
 import Project.Common.Command;
 import Project.Common.ConnectionPayload;
 import Project.Common.Constants;
@@ -26,6 +37,8 @@ import Project.Common.RoomResultPayload;
 import Project.Common.TextFX;
 import Project.Common.User;
 import Project.Common.TextFX.Color;
+import Project.Common.TimerPayload;
+import Project.Common.TimerType;
 
 /**
  * Demoing bi-directional communication between client and server in a
@@ -53,14 +66,57 @@ public enum Client {
     private final ConcurrentHashMap<Long, User> knownClients = new ConcurrentHashMap<Long, User>();
     private User myUser = new User();
     private Phase currentPhase = Phase.READY;
+    // callback that updates the UI
+    private static List<IClientEvents> events = new ArrayList<IClientEvents>();
+    private String currentRoom;
 
     private void error(String message) {
         LoggerUtil.INSTANCE.severe(TextFX.colorize(String.format("%s", message), Color.RED));
+    }
+    /**
+    * Returns a map of all known clients (ServerThreads) indexed by their ID.
+     * This is primarily used by UI components for display and scoring.
+     * @return ConcurrentHashMap<Long, User> of known clients.
+     */
+    public ConcurrentHashMap<Long, User> getKnownClients() {
+    return knownClients;
+    }
+    /**
+     * Returns the local User object associated with the given client ID.
+     * This is primarily used by UI components for sorting by points.
+     * @param clientId The ID of the client.
+     * @return The User object or null if not found.
+     */
+    public User getUserById(long clientId) {
+        if (knownClients.containsKey(clientId)) {
+            return knownClients.get(clientId);
+        }
+        return null;
     }
 
     // needs to be private now that the enum logic is handling this
     private Client() {
         LoggerUtil.INSTANCE.info("Client Created");
+    }
+    public void registerCallback(IClientEvents e) {
+        events.add(e);
+    }
+
+    /**
+     * Used for client-side feedback
+     * 
+     * @param str
+     */
+    public void clientSideGameEvent(String str) {
+        passToUICallback(IMessageEvents.class, e -> e.onMessageReceive(Constants.GAME_EVENT_CHANNEL, str));
+    }
+
+    public boolean isMyClientIdSet() {
+        return myUser != null && myUser.getClientId() != Constants.DEFAULT_CLIENT_ID;
+    }
+
+    public boolean isMyClientId(long clientId) {
+        return isMyClientIdSet() && myUser.getClientId() == clientId;
     }
 
     public boolean isConnected() {
@@ -81,6 +137,7 @@ public enum Client {
      * @param port
      * @return true if connection was successful
      */
+    @Deprecated
     private boolean connect(String address, int port) {
         try {
             server = new Socket(address, port);
@@ -91,6 +148,34 @@ public enum Client {
             LoggerUtil.INSTANCE.info("Client connected");
             // Use CompletableFuture to run listenToServer() in a separate thread
             CompletableFuture.runAsync(this::listenToServer);
+        } catch (UnknownHostException e) {
+            e.printStackTrace();
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+        return isConnected();
+    }
+
+    /**
+     * Takes an ip address and a port to attempt a socket connection to a server.
+     * 
+     * @param address
+     * @param port
+     * @param username
+     * @return true if connection was successful
+     */
+    public boolean connect(String address, int port, String username) {
+        myUser.setClientName(username);
+        try {
+            server = new Socket(address, port);
+            // channel to send to server
+            out = new ObjectOutputStream(server.getOutputStream());
+            // channel to listen to server
+            in = new ObjectInputStream(server.getInputStream());
+            LoggerUtil.INSTANCE.info("Client connected");
+            // Use CompletableFuture to run listenToServer() in a separate thread
+            CompletableFuture.runAsync(this::listenToServer);
+            sendClientName(myUser.getClientName());// sync follow-up data (handshake)
         } catch (UnknownHostException e) {
             e.printStackTrace();
         } catch (IOException e) {
@@ -131,122 +216,99 @@ public enum Client {
      * @return true if the text was a command or triggered a command
      * @throws IOException
      */
-    private boolean processClientCommand(String text) throws IOException {
-        System.out.println("DEBUG: Checking command: " + text); // Debug print to verify code is updating
-        boolean wasCommand = false;
-        if (text.startsWith(Constants.COMMAND_TRIGGER)) {
-            text = text.substring(1); // Remove the / from the command
+    // In Project/Client/Client.java
+
+private boolean processClientCommand(String text) throws IOException {
+    boolean wasCommand = false;
+    
+    // Check if the input starts with the command trigger "/"
+    if (text.startsWith(Constants.COMMAND_TRIGGER)) {
+
+        // Check connection
+        if (isConnection(text)) {
             
-            // Handle /connect command
-            if (isConnection("/" + text)) {
-                if (myUser.getClientName() == null || myUser.getClientName().isEmpty()) {
-                    LoggerUtil.INSTANCE.warning(
-                            TextFX.colorize("Please set your name via /name <name> before connecting", Color.RED));
-                    return true;
-                }
-                String[] parts = text.trim().replaceAll(" +", " ").split(" ")[1].split(":");
-                connect(parts[0].trim(), Integer.parseInt(parts[1].trim()));
-                sendClientName(myUser.getClientName());
-                wasCommand = true;
-            }
-            // Handle /name command
-            else if (text.startsWith(Command.NAME.command)) {
-                text = text.replace(Command.NAME.command, "").trim();
-                if (text == null || text.length() == 0) {
-                    LoggerUtil.INSTANCE
-                            .warning(TextFX.colorize("This command requires a name as an argument", Color.RED));
-                    return true;
-                }
-                myUser.setClientName(text);
-                LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("Name set to %s", myUser.getClientName()), Color.YELLOW));
-                wasCommand = true;
-            }
-            // Handle /create room command
-            else if (text.startsWith(Command.CREATE_ROOM.command)) {
-                text = text.replace(Command.CREATE_ROOM.command, "").trim();
-                if (text.isEmpty()) {
-                     LoggerUtil.INSTANCE.warning(TextFX.colorize("Room name required", Color.RED));
-                     return true;
-                }
-                sendRoomAction(text, RoomAction.CREATE);
-                wasCommand = true;
-            }
-            // Handle /join room command
-            else if (text.startsWith(Command.JOIN_ROOM.command)) {
-                text = text.replace(Command.JOIN_ROOM.command, "").trim();
-                if (text.isEmpty()) {
-                     LoggerUtil.INSTANCE.warning(TextFX.colorize("Room name required", Color.RED));
-                     return true;
-                }
-                sendRoomAction(text, RoomAction.JOIN);
-                wasCommand = true;
-            }
-            // Handle /leave room command
-            else if (text.startsWith("leave")) {
-                sendRoomAction(text, RoomAction.LEAVE);
-                wasCommand = true;
-            }
-            // Handle /list users command
-            else if (text.equalsIgnoreCase(Command.LIST_USERS.command)) {
-                String message = TextFX.colorize("Known clients:\n", Color.CYAN);
-                LoggerUtil.INSTANCE.info(TextFX.colorize("Known clients:", Color.CYAN));
-                message += String.join("\n", knownClients.values().stream()
-                        .map(c -> String.format("%s (ID: %s) %s %s %s Pts:%s %s",
-                                c.getClientName(),
-                                c.getClientId(),
-                                c.getClientId() == myUser.getClientId() ? " (you)" : "",
-                                c.isReady() ? "[Ready]" : "",
-                                c.didTakeTurn() ? "[Turn]" : "",
-                                c.getPoints(),
-                                c.isEliminated() ? "[Eliminated]" : ""))
-                        .collect(java.util.stream.Collectors.toList()));
-                LoggerUtil.INSTANCE.info(message);
-                wasCommand = true;
-            }
-            // Handle /ready command
-            else if (text.equalsIgnoreCase(Command.READY.command)) {
-                sendReady();
-                wasCommand = true;
-            } 
-            //syv4 11/23/25
-            // --- MILESTONE 2: PICK COMMAND ---
-            else if (text.startsWith("pick")) {
-                String choice = text.replace("pick", "").trim();
-                if (choice.equalsIgnoreCase("r") || choice.equalsIgnoreCase("p") || choice.equalsIgnoreCase("s")) {
-                    sendPick(choice);
-                } else {
-                    LoggerUtil.INSTANCE.warning(TextFX.colorize("Invalid pick. Use: /pick r, /pick p, or /pick s", Color.RED));
-                }
-                wasCommand = true;
-            }
-            // Handle quit and disconnect commands
-            else if (Command.QUIT.command.equalsIgnoreCase(text)) {
-                close();
-                wasCommand = true;
-            } else if (Command.DISCONNECT.command.equalsIgnoreCase(text)) {
-                sendDisconnect();
-                wasCommand = true;
-            }
+            wasCommand = true; 
+
+        // Check /name
+        } else if (text.startsWith(Command.NAME.command)) {
+
+            wasCommand = true;
+
+        // Check /users
+        } else if (text.equalsIgnoreCase(Command.LIST_USERS.command)) {
+
+            wasCommand = true;
+
+        // Check /quit
+        } else if (Command.QUIT.command.equalsIgnoreCase(text)) {
+            close();
+            wasCommand = true;
+
+        // Check /disconnect
+        } else if (Command.DISCONNECT.command.equalsIgnoreCase(text)) {
+            sendDisconnect();
+            wasCommand = true;
+
+        // Check /reverse
+        } else if (text.startsWith(Command.REVERSE.command)) {
+
+            wasCommand = true;
+
+        // Check /createroom
+        } else if (text.startsWith(Command.CREATE_ROOM.command)) {
+
+            wasCommand = true;
+
+        // Check /joinroom
+        } else if (text.startsWith(Command.JOIN_ROOM.command)) {
+
+            wasCommand = true;
+
+        // Check /leaveroom or /leave
+        } else if (text.startsWith(Command.LEAVE_ROOM.command) || text.startsWith("/leave")) {
+            sendRoomAction(text, RoomAction.LEAVE);
+            wasCommand = true;
+
+        // Check /listrooms
+        } else if (text.startsWith(Command.LIST_ROOMS.command)) {
+
+            wasCommand = true;
+
+        // Check /ready
+        } else if (text.equalsIgnoreCase(Command.READY.command)) {
+            sendReady();
+            wasCommand = true;
+
+        } else if (text.startsWith(Command.EXAMPLE_TURN.command)) {
+            // 1. Remove the command part, leaving only the move (e.g., "ROCK")
+            String move = text.replace(Command.EXAMPLE_TURN.command, "").trim(); 
+            
+            // 2. Pass ONLY the move to the network sender
+            sendDoTurn(move);
+            wasCommand = true; 
         }
-        return wasCommand;
+        
+        if (!wasCommand) {
+            LoggerUtil.INSTANCE.warning(TextFX.colorize("Unrecognized command: " + text, Color.RED));
+            return true; // Consume the input (wasCommand is implicitly true here)
+        }
     }
+    return wasCommand;
+}
+
     // Start Send*() methods
-    private void sendPick(String choice) throws IOException {
-        ReadyPayload rp = new ReadyPayload();
-        rp.setPayloadType(PayloadType.TURN);
-        rp.setMessage(choice);
-        sendToServer(rp);
-        LoggerUtil.INSTANCE.info(TextFX.colorize("You picked: " + choice, Color.YELLOW));
-    }
-    private void sendDoTurn(String text) throws IOException {
-        // NOTE for now using ReadyPayload as it has the necessary properties
-        // An actual turn may include other data for your project
-        ReadyPayload rp = new ReadyPayload();
-        rp.setPayloadType(PayloadType.TURN);
-        rp.setReady(true); // <- technically not needed as we'll use the payload type as a trigger
-        rp.setMessage(text);
-        sendToServer(rp);
-    }
+    // In Project/Client/Client.java
+
+    // syv4 12/11/25
+    public void sendDoTurn(String move) throws IOException {
+    Payload payload = new Payload();
+    
+    payload.setPayloadType(PayloadType.TURN_ACTION); 
+
+    payload.setMessage(move);
+    
+    sendToServer(payload);
+}
 
     /**
      * Sends the client's intent to be ready.
@@ -254,11 +316,11 @@ public enum Client {
      * 
      * @throws IOException
      */
-    private void sendReady() throws IOException {
-        ReadyPayload rp = new ReadyPayload();
-        // rp.setReady(true); // <- technically not needed as we'll use the payload type
-        // as a trigger
-        sendToServer(rp);
+    public void sendReady() throws IOException {
+    ReadyPayload rp = new ReadyPayload();
+    rp.setPayloadType(PayloadType.READY);
+    rp.setReady(true); // Default to true, logic can be handled on server
+    sendPayload(rp);
     }
 
     /**
@@ -268,7 +330,7 @@ public enum Client {
      * @param roomAction (join, leave, create)
      * @throws IOException
      */
-    private void sendRoomAction(String roomName, RoomAction roomAction) throws IOException {
+    public void sendRoomAction(String roomName, RoomAction roomAction) throws IOException {
         Payload payload = new Payload();
         payload.setMessage(roomName);
         switch (roomAction) {
@@ -310,7 +372,7 @@ public enum Client {
      * 
      * @throws IOException
      */
-    private void sendDisconnect() throws IOException {
+    public void sendDisconnect() throws IOException {
         Payload payload = new Payload();
         payload.setPayloadType(PayloadType.DISCONNECT);
         sendToServer(payload);
@@ -322,7 +384,11 @@ public enum Client {
      * @param message
      * @throws IOException
      */
-    private void sendMessage(String message) throws IOException {
+    public void sendMessage(String message) throws IOException {
+        // added in Milestone 3 to persist usage of slash commands
+        if (processClientCommand(message)) {
+            return; // if the message was a command, don't send it to the server
+        }
         Payload payload = new Payload();
         payload.setMessage(message);
         payload.setPayloadType(PayloadType.MESSAGE);
@@ -350,6 +416,16 @@ public enum Client {
             LoggerUtil.INSTANCE.warning(
                     "Not connected to server (hint: type `/connect host:port` without the quotes and replace host/port with the necessary info)");
         }
+    }
+    private void sendPayload(Payload p) {
+    try {
+        if (out != null) {
+            out.writeObject(p);
+            out.flush(); // Forces the data to be sent immediately
+        }
+    } catch (IOException e) {
+        e.printStackTrace();
+    }
     }
     // End Send*() methods
 
@@ -393,13 +469,10 @@ public enum Client {
         }
         LoggerUtil.INSTANCE.info("listenToServer thread stopped");
     }
-    //syv4 11/23/25
+
     private void processPayload(Payload payload) {
         switch (payload.getPayloadType()) {
-            case SYNC_POINTS:
-                processPoints(payload);
-                break;
-            case CLIENT_CONNECT:// unused
+            case CLIENT_CONNECT: // unused
                 break;
             case CLIENT_ID:
                 processClientData(payload);
@@ -434,7 +507,6 @@ public enum Client {
                 processReadyStatus(payload, true);
                 break;
             case PayloadType.RESET_READY:
-                // note no data necessary as this is just a trigger
                 processResetReady();
                 break;
             case PayloadType.PHASE:
@@ -444,34 +516,111 @@ public enum Client {
             case PayloadType.SYNC_TURN:
                 processTurn(payload);
                 break;
+            
             case PayloadType.RESET_TURN:
-                // note no data necessary as this is just a trigger
                 processResetTurn();
+                break;
+            case PayloadType.TURN_ACTION:
+                processTurn(payload); 
+                break;
+            // --- THIS WAS MISSING ---
+            case PayloadType.TIME:
+                try {
+                    int time = payload.getTime();
+                    TimerType type = payload.getTimerType();
+                    GameEventsView.getInstance().updateTimer(type, time);
+                } catch (Exception e) {
+                    LoggerUtil.INSTANCE.severe("Error processing TIME payload: " + e.getMessage());
+                    e.printStackTrace();
+                }
+                break;
+            // ------------------------
+
+            case PayloadType.POINTS:
+                processPoints(payload);
                 break;
             default:
                 LoggerUtil.INSTANCE.warning(TextFX.colorize("Unhandled payload type", Color.YELLOW));
                 break;
+        }
+    }
 
+    public String getDisplayNameFromId(long id) {
+        LoggerUtil.INSTANCE.info(String.format("Getting display name for client id %s", id));
+        if (id == Constants.DEFAULT_CLIENT_ID) {
+            return String.format("Room[%s]", currentRoom);
+        }
+        if (knownClients.containsKey(id)) {
+            return knownClients.get(id).getDisplayName();
+        }
+        // fallback for room changing when knownClients is cleared
+        if (isMyClientId(id)) {
+            return myUser.getDisplayName();
+        }
+        return "[Unknown]";
+    }
+
+    /**
+     * Passes the event to the callback consumer if it matches the type.
+     * This is a generic method that allows for type-safe handling of events.
+     * 
+     * @param <T>
+     * @param type
+     * @param consumer
+     */
+    private <T> void passToUICallback(Class<T> type, java.util.function.Consumer<T> consumer) {
+        try {
+            for (IClientEvents event : events) {
+                if (type.isInstance(event)) {
+                    consumer.accept(type.cast(event));
+                }
+            }
+        } catch (Exception e) {
+            LoggerUtil.INSTANCE.severe("Error passing to callback", e);
+            // e.printStackTrace();
         }
     }
 
     // Start process*() methods
     private void processPoints(Payload payload) {
-        if (payload instanceof PointsPayload) {
-            PointsPayload pp = (PointsPayload) payload;
-            if (knownClients.containsKey(pp.getClientId())) {
-                User user = knownClients.get(pp.getClientId());
-                user.setPoints(pp.getPoints()); // Updates the user's score locally
-                LoggerUtil.INSTANCE.info(String.format("Updated points for %s: %d", 
-                    user.getClientName(), user.getPoints()));
-            }
+        if (!(payload instanceof PointsPayload)) {
+            error("Invalid payload subclass for processCardAdd");
+            return;
+        }
+        PointsPayload pp = (PointsPayload) payload;
+        long targetId = pp.getClientId();
+        int points = pp.getPoints();
+        if (targetId == Constants.DEFAULT_CLIENT_ID) {
+            // reset all
+            knownClients.values().forEach(cp -> cp.setPoints(-1));
+
+            passToUICallback(IPointsEvent.class, e -> e.onPointsUpdate(Constants.DEFAULT_CLIENT_ID, -1));
+        } else if (knownClients.containsKey(targetId)) {
+            knownClients.get(targetId).setPoints(points);
+
+            passToUICallback(IPointsEvent.class, e -> e.onPointsUpdate(targetId, points));
+
         }
     }
+
+    private void processCurrentTimer(Payload payload) {
+        if (!(payload instanceof TimerPayload)) {
+            error("Invalid payload subclass for processCurrentTimer");
+            return;
+        }
+        TimerPayload timerPayload = (TimerPayload) payload;
+
+        passToUICallback(ITimeEvents.class, e -> e.onTimerUpdate(timerPayload.getTimerType(), timerPayload.getTime()));
+    }
+
     private void processResetTurn() {
         knownClients.values().forEach(cp -> cp.setTookTurn(false));
         System.out.println("Turn status reset for everyone");
+        passToUICallback(ITurnEvent.class, e -> e.onTookTurn(Constants.DEFAULT_CLIENT_ID, false));
+        passToUICallback(ITurnEvent.class, e -> e.onTookTurn(myUser.getClientId(), false));
     }
 
+    // syv4 12/11/25
     private void processTurn(Payload payload) {
         // Note: For now assuming ReadyPayload (this may be changed later)
         if (!(payload instanceof ReadyPayload)) {
@@ -490,18 +639,40 @@ public enum Client {
             String message = String.format("%s %s their turn", cp.getDisplayName(),
                     cp.didTakeTurn() ? "took" : "reset");
             LoggerUtil.INSTANCE.info(message);
+            // reusable method for client-side feedback
+            clientSideGameEvent(String.format("%s finished their turn",
+                    cp.getDisplayName()));
+            // original
+            /*
+             * passToUICallback(IMessageEvents.class,
+             * e -> e.onMessageReceive(Constants.GAME_EVENT_CHANNEL,
+             * String.format("%s finished their turn",
+             * cp.getDisplayName())));
+             */
         }
+
+        passToUICallback(ITurnEvent.class, e -> e.onTookTurn(cp.getClientId(), cp.didTakeTurn()));
 
     }
 
     private void processPhase(Payload payload) {
         currentPhase = Enum.valueOf(Phase.class, payload.getMessage());
         System.out.println(TextFX.colorize("Current phase is " + currentPhase.name(), Color.YELLOW));
+
+        passToUICallback(IPhaseEvent.class, e -> e.onReceivePhase(currentPhase));
     }
 
     private void processResetReady() {
-        knownClients.values().forEach(cp -> cp.setReady(false));
+        knownClients.values().forEach(cp -> {
+            cp.setReady(false);
+            cp.setTookTurn(false);
+            cp.setPoints(-1);
+        });
         System.out.println("Ready status reset for everyone");
+
+        passToUICallback(IReadyEvent.class, e -> e.onReceiveReady(Constants.DEFAULT_CLIENT_ID, false, true));
+        passToUICallback(ITurnEvent.class, e -> e.onTookTurn(Constants.DEFAULT_CLIENT_ID, false));
+        passToUICallback(IPointsEvent.class, e -> e.onPointsUpdate(Constants.DEFAULT_CLIENT_ID, -1));
     }
 
     private void processReadyStatus(Payload payload, boolean isQuiet) {
@@ -522,6 +693,8 @@ public enum Client {
                     String.format("%s is %s", cp.getDisplayName(),
                             rp.isReady() ? "ready" : "not ready"));
         }
+
+        passToUICallback(IReadyEvent.class, e -> e.onReceiveReady(cp.getClientId(), cp.isReady(), isQuiet));
     }
 
     private void processRoomsList(Payload payload) {
@@ -531,6 +704,9 @@ public enum Client {
         }
         RoomResultPayload rrp = (RoomResultPayload) payload;
         List<String> rooms = rrp.getRooms();
+        // send to UI before steps below
+        passToUICallback(IRoomEvents.class, e -> e.onReceiveRoomList(rooms, rrp.getMessage()));
+
         if (rooms == null || rooms.size() == 0) {
             LoggerUtil.INSTANCE.warning(
                     TextFX.colorize("No rooms found matching your query",
@@ -551,10 +727,13 @@ public enum Client {
         myUser.setClientName(((ConnectionPayload) payload).getClientName());// confirmation from Server
         knownClients.put(myUser.getClientId(), myUser);
         LoggerUtil.INSTANCE.info(TextFX.colorize("Connected", Color.GREEN));
+
+        passToUICallback(IConnectionEvents.class, e -> e.onReceiveClientId(myUser.getClientId()));
     }
 
     private void processDisconnect(Payload payload) {
-        if (payload.getClientId() == myUser.getClientId()) {
+        passToUICallback(IConnectionEvents.class, e -> e.onClientDisconnect(payload.getClientId()));
+        if (isMyClientId(payload.getClientId())) {
             knownClients.clear();
             myUser.reset();
             LoggerUtil.INSTANCE.info(TextFX.colorize("You disconnected", Color.RED));
@@ -579,6 +758,12 @@ public enum Client {
         // transitions)
         if (connectionPayload.getClientId() == Constants.DEFAULT_CLIENT_ID) {
             knownClients.clear();
+
+            passToUICallback(IRoomEvents.class, e -> e.onRoomAction(
+                    Constants.DEFAULT_CLIENT_ID,
+                    connectionPayload.getMessage(),
+                    false,
+                    true));
             return;
         }
         switch (connectionPayload.getPayloadType()) {
@@ -586,6 +771,11 @@ public enum Client {
             case ROOM_LEAVE:
                 // remove from map
                 if (knownClients.containsKey(connectionPayload.getClientId())) {
+                    passToUICallback(IRoomEvents.class, e -> e.onRoomAction(
+                            connectionPayload.getClientId(),
+                            connectionPayload.getMessage(),
+                            false,
+                            false));
                     knownClients.remove(connectionPayload.getClientId());
                 }
                 if (connectionPayload.getMessage() != null) {
@@ -594,8 +784,10 @@ public enum Client {
 
                 break;
             case ROOM_JOIN:
-                if (connectionPayload.getMessage() != null) {
-                    LoggerUtil.INSTANCE.info(TextFX.colorize(connectionPayload.getMessage(), Color.GREEN));
+                if (connectionPayload.getMessage() != null && isMyClientId(connectionPayload.getClientId())) {
+                    currentRoom = connectionPayload.getMessage();
+                    LoggerUtil.INSTANCE.info(TextFX.colorize(String.format("Joined %s", currentRoom), Color.GREEN));
+
                 }
                 // cascade to manage knownClients
             case SYNC_CLIENT:
@@ -606,25 +798,38 @@ public enum Client {
                     user.setClientName(connectionPayload.getClientName());
                     knownClients.put(connectionPayload.getClientId(), user);
                 }
+                passToUICallback(IRoomEvents.class, e -> e.onRoomAction(
+                        connectionPayload.getClientId(),
+                        connectionPayload.getMessage(),
+                        true,
+                        connectionPayload.getPayloadType() == PayloadType.SYNC_CLIENT));
                 break;
             default:
                 error("Invalid payload type for processRoomAction");
                 break;
         }
     }
-
+    
+    // syv4 12/11/25
     private void processMessage(Payload payload) {
         LoggerUtil.INSTANCE.info(TextFX.colorize(payload.getMessage(), Color.BLUE));
+        // syv4 12/11/25
+        passToUICallback(IMessageEvents.class, e -> e.onMessageReceive(payload.getClientId(),
+                payload.getMessage()));
     }
 
     private void processReverse(Payload payload) {
         LoggerUtil.INSTANCE.info(TextFX.colorize(payload.getMessage(), Color.PURPLE));
+
+        passToUICallback(IMessageEvents.class, e -> e.onMessageReceive(payload.getClientId(),
+                payload.getMessage()));
     }
     // End process*() methods
 
     /**
      * Listens for keyboard input from the user
      */
+    @Deprecated
     private void listenToInput() {
         try (Scanner si = new Scanner(System.in)) {
             LoggerUtil.INSTANCE.info("Waiting for input"); // moved here to avoid console spam
@@ -683,6 +888,7 @@ public enum Client {
         }
     }
 
+    @Deprecated
     public static void main(String[] args) {
         Client client = Client.INSTANCE;
         try {
