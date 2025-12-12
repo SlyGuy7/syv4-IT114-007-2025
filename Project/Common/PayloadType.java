@@ -24,5 +24,7 @@ public enum PayloadType {
        SYNC_TURN, // quiet version of TURN, used to sync existing turn status of clients in a
                   // GameRoom
        RESET_TURN, // trigger to tell client to reset their local list turn status
-         SYNC_POINTS, // sync the points of a particular client
+       TIME, // syncs current time of various timers
+       POINTS, // syncs points data
+       SYNC_POINTS, TURN_ACTION,
 }

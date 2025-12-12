@@ -7,6 +7,7 @@ import Project.Common.TimedEvent;
 import Project.Exceptions.NotReadyException;
 import Project.Exceptions.PhaseMismatchException;
 import Project.Exceptions.PlayerNotFoundException;
+import Project.Common.Payload;
 
 /**
  * No edits should be needed in this file, this prepares the core logic for the
@@ -283,6 +284,17 @@ public abstract class BaseGameRoom extends Room {
             throw new NotReadyException("Not ready");
         }
     }
+    protected void sendMessage(ServerThread sender, Payload payload) {
+    // Iterate through all clients in the room
+    clientsInRoom.values().forEach(sp -> {
+        // Broadcast the message (handle null sender logic inside here if needed)
+        boolean failedToSend = !sp.sendMessage(sender != null ? sender.getClientId() : -1, payload); 
+        if (failedToSend) {
+            // Handle disconnection
+            removeClient(sp);
+        }
+    });
+}
 
     /**
      * Early exit (via exception throwing) if the user isn't in the room
@@ -297,4 +309,9 @@ public abstract class BaseGameRoom extends Room {
         }
     }
     // end Logic Checks
+
+    protected void handleTurnAction(ServerThread currentUser, String move) {
+        // TODO Auto-generated method stub
+        throw new UnsupportedOperationException("Unimplemented method 'handleTurnAction'");
+    }
 }

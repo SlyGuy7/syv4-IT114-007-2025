@@ -6,6 +6,22 @@ public class Payload implements Serializable {
     private PayloadType payloadType;
     private long clientId;
     private String message;
+    private int time;
+    private TimerType timerType;
+    public void setTime(int time) { 
+        this.time = time; 
+    }
+
+    public void setTimerType(TimerType timerType) { 
+        this.timerType = timerType; 
+    }
+    public int getTime() { 
+        return time; 
+    }
+
+    public TimerType getTimerType() { 
+        return timerType; 
+    }
 
     /**
      * @return the payloadType

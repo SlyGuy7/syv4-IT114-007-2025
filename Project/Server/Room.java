@@ -73,7 +73,7 @@ public class Room implements AutoCloseable {
         clientsInRoom.values().forEach(serverThread -> {
             if (serverThread.getClientId() != incomingClient.getClientId()) {
                 boolean failedToSync = !incomingClient.sendClientInfo(serverThread.getClientId(),
-                        serverThread.getClientName(), RoomAction.JOIN, true);
+                        serverThread.getClientName(), getName(), RoomAction.JOIN, true);
                 if (failedToSync) {
                     LoggerUtil.INSTANCE.warning(
                             String.format("Removing disconnected %s from list", serverThread.getDisplayName()));
@@ -85,17 +85,24 @@ public class Room implements AutoCloseable {
 
     private void joinStatusRelay(ServerThread client, boolean didJoin) {
         clientsInRoom.values().removeIf(serverThread -> {
-            String formattedMessage = String.format("Room[%s] %s %s the room",
-                    getName(),
+            String formattedMessage = String.format("%s %s the room",
+
                     client.getClientId() == serverThread.getClientId() ? "You"
                             : client.getDisplayName(),
                     didJoin ? "joined" : "left");
-            final long senderId = client == null ? Constants.DEFAULT_CLIENT_ID : client.getClientId();
+            // final long senderId = client == null ? Constants.DEFAULT_CLIENT_ID :
+            // client.getClientId();
             // Share info of the client joining or leaving the room
-            boolean failedToSync = !serverThread.sendClientInfo(client.getClientId(),
-                    client.getClientName(), didJoin ? RoomAction.JOIN : RoomAction.LEAVE);
+            boolean failedToSync = !serverThread.sendClientInfo(
+                    client.getClientId(),
+                    client.getClientName(),
+                    getName(),
+                    didJoin ? RoomAction.JOIN : RoomAction.LEAVE);
             // Send the server generated message to the current client
-            boolean failedToSend = !serverThread.sendMessage(senderId, formattedMessage);
+            // fixed the sender as it was incorrectly showing to be from a user
+            // Example 2: Server-side generated join/leave message (this was from Milestone
+            // 2)
+            boolean failedToSend = !serverThread.sendMessage(Constants.DEFAULT_CLIENT_ID, formattedMessage);
             if (failedToSend || failedToSync) {
                 LoggerUtil.INSTANCE.warning(
                         String.format("Removing disconnected %s from list", serverThread.getDisplayName()));
@@ -129,8 +136,9 @@ public class Room implements AutoCloseable {
         final long senderId = sender == null ? Constants.DEFAULT_CLIENT_ID : sender.getClientId();
         // Note: formattedMessage must be final (or effectively final) since outside
         // scope can't be changed inside a callback function (see removeIf() below)
-        final String formattedMessage = String.format("%s: %s", senderString, message);
-
+        // final String formattedMessage = String.format("%s: %s", senderString,
+        // message);
+        final String formattedMessage = String.format("%s", message);
         // loop over clients and send out the message; remove client if message failed
         // to be sent
         // Note: this uses a lambda expression for each item in the values() collection,
@@ -167,8 +175,11 @@ public class Room implements AutoCloseable {
                 if (serverThread.getClientId() == disconnectingServerThread.getClientId()) {
                     return true;
                 }
-                boolean failedToSend = !serverThread.sendClientInfo(disconnectingServerThread.getClientId(),
-                        disconnectingServerThread.getClientName(), RoomAction.LEAVE);
+                boolean failedToSend = !serverThread.sendClientInfo(
+                        disconnectingServerThread.getClientId(),
+                        disconnectingServerThread.getClientName(),
+                        getName(),
+                        RoomAction.LEAVE);
                 if (failedToSend) {
                     LoggerUtil.INSTANCE.warning(
                             String.format("Removing disconnected %s from list", serverThread.getDisplayName()));
@@ -198,6 +209,7 @@ public class Room implements AutoCloseable {
      * Attempts to close the room to free up resources if it's empty
      */
     private void autoCleanup() {
+        // Only remove if it's NOT the lobby, NOT a special room, AND it is totally empty
         if (!Room.LOBBY.equalsIgnoreCase(name) && clientsInRoom.isEmpty()) {
             close();
         }
@@ -205,17 +217,11 @@ public class Room implements AutoCloseable {
 
     @Override
     public void close() {
-        // attempt to gracefully close and migrate clients
         if (!clientsInRoom.isEmpty()) {
             relay(null, "Room is shutting down, migrating to lobby");
             info(String.format("migrating %s clients", clientsInRoom.size()));
             clientsInRoom.values().removeIf(client -> {
-                try {
-                    Server.INSTANCE.joinRoom(Room.LOBBY, client);
-                } catch (RoomNotFoundException e) {
-                    e.printStackTrace();
-                    // TODO, fill in, this shouldn't happen though
-                }
+                Server.INSTANCE.joinRoom(Room.LOBBY, client);
                 return true;
             });
         }
@@ -230,28 +236,24 @@ public class Room implements AutoCloseable {
         sender.sendRooms(Server.INSTANCE.listRooms(roomQuery));
     }
 
+        // In Project/Server/Room.java
     public void handleCreateRoom(ServerThread sender, String roomName) {
         try {
             Server.INSTANCE.createRoom(roomName);
-            Server.INSTANCE.joinRoom(roomName, sender);
-        } catch (RoomNotFoundException e) {
-            info("Room wasn't found (this shouldn't happen)");
-            e.printStackTrace();
+            
+            sender.sendMessage(Constants.DEFAULT_CLIENT_ID, String.format("Created room: %s", roomName));
+            
+            // CRITICAL STEP: TRY-CATCH ADDED HERE
+            try {
+                Server.INSTANCE.joinRoom(roomName, sender);
+            } catch (Exception e) {
+                LoggerUtil.INSTANCE.severe("CRASH during joinRoom after CREATE", e);
+                sender.sendMessage(Constants.DEFAULT_CLIENT_ID, "Failed to join room after creating it.");
+            }
+            
         } catch (DuplicateRoomException e) {
             sender.sendMessage(Constants.DEFAULT_CLIENT_ID, String.format("Room %s already exists", roomName));
         }
-    }
-
-    public void handleJoinRoom(ServerThread sender, String roomName) {
-        try {
-            Server.INSTANCE.joinRoom(roomName, sender);
-        } catch (RoomNotFoundException e) {
-            sender.sendMessage(Constants.DEFAULT_CLIENT_ID, String.format("Room %s doesn't exist", roomName));
-        }
-    }
-
-    protected synchronized void handleDisconnect(BaseServerThread sender) {
-        handleDisconnect((ServerThread) sender);
     }
 
     /**
@@ -272,6 +274,15 @@ public class Room implements AutoCloseable {
 
     protected synchronized void handleMessage(ServerThread sender, String text) {
         relay(sender, text);
+    }
+    /**
+     * Handles the room join action from the client, passing it to the central Server.
+     * @param sender The client thread initiating the join action.
+     * @param roomName The name of the room to join.
+     */
+    public void handleJoinRoom(ServerThread sender, String roomName) {
+        // We defer the actual joining logic to the central Server instance
+        Server.INSTANCE.joinRoom(roomName, sender);
     }
     // end handle methods
 }

@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import Project.Common.LoggerUtil;
-
+import Project.Common.Constants;
 import Project.Common.TextFX.Color;
 import Project.Common.TextFX;
 import Project.Exceptions.DuplicateRoomException;
@@ -30,7 +30,6 @@ public enum Server {
     // connected clients
     // Use ConcurrentHashMap for thread-safe client management
     // The key is the unique Room name and the Room is the instance
-    // syv4 11/6/2025
     private final ConcurrentHashMap<String, Room> rooms = new ConcurrentHashMap<>();
     private boolean isRunning = true;
     private long nextClientId = 0;
@@ -68,7 +67,6 @@ public enum Server {
         // server listening
         info("Listening on port " + this.port);
         // Simplified client connection loop
-        // syv4 11/6/2025
         try (ServerSocket serverSocket = new ServerSocket(port)) {
             createRoom(Room.LOBBY);// create the first room (lobby)
             while (isRunning) {
@@ -105,26 +103,15 @@ public enum Server {
         serverThread.sendClientId();// syncs the data to the Client
         // add initialized client to the lobby
         info(String.format("*%s initialized*", serverThread.getDisplayName()));
-        try {
-            joinRoom(Room.LOBBY, serverThread);
-            info(String.format("*%s added to Lobby*", serverThread.getDisplayName()));
-        } catch (RoomNotFoundException e) {
-            info(String.format("*Error adding %s to Lobby*", serverThread.getDisplayName()));
-            e.printStackTrace();
-        }
+        // NEW WORKING CODE
+    joinRoom(Room.LOBBY, serverThread);
+    info(String.format("*%s added to Lobby*", serverThread.getDisplayName()));
     }
 
     /**
      * Attempts to create a new Room and add it to the tracked rooms collection
      * 
      * @param name Unique name of the room
-     * @return true if it was created and false if it wasn't
-     * @throws DuplicateRoomException
-     */
-/**
-     * Attempts to create a new Room and add it to the tracked rooms collection
-     * * @param name Unique name of the room
-     * @return true if it was created and false if it wasn't
      * @throws DuplicateRoomException
      */
     protected void createRoom(String name) throws DuplicateRoomException {
@@ -133,14 +120,17 @@ public enum Server {
             throw new DuplicateRoomException(String.format("Room %s already exists", name));
         }
         
-        Room room;
-        if (name.equalsIgnoreCase(Room.LOBBY)) {
-            room = new Room(name);
-        } else {
-            room = new GameRoom(name);
-        }
-        
+        // --- DEBUG PRINT START ---
+        System.out.println("DEBUG: Creating Room: " + nameCheck);
+        // --- DEBUG PRINT END ---
+
+        Room room = Room.LOBBY.equalsIgnoreCase(nameCheck) ? new Room(name) : new GameRoom(name);
         rooms.put(nameCheck, room);
+        
+        // --- DEBUG PRINT START ---
+        System.out.println("DEBUG: Current Rooms Map: " + rooms.keySet());
+        // --- DEBUG PRINT END ---
+
         info(String.format("Created new Room %s", name));
     }
 
@@ -149,21 +139,44 @@ public enum Server {
      * 
      * @param name   the target room to join
      * @param client the client moving
-     * @throws RoomNotFoundException
      * 
      */
-    protected void joinRoom(String name, ServerThread client) throws RoomNotFoundException {
-        final String nameCheck = name.toLowerCase();
-        if (!rooms.containsKey(nameCheck)) {
-            throw new RoomNotFoundException(String.format("Room %s wasn't found", name));
+    // In Project/Server/Server.java
+    // In Project/Server/Server.java
+    protected void joinRoom(String roomName, ServerThread client) {
+        if (roomName == null || roomName.equalsIgnoreCase(Constants.LOBBY)) {
+            roomName = Constants.LOBBY;
         }
+
+        // 1. Find the new room (case-insensitive fix)
+        Room newRoom = rooms.get(roomName.toLowerCase());
+
+        if (newRoom == null) {
+            client.sendMessage(Constants.DEFAULT_CLIENT_ID, "Room " + roomName + " doesn't exist");
+            return;
+        }
+        
         Room currentRoom = client.getCurrentRoom();
-        if (currentRoom != null) {
-            info("Removing client from previous Room " + currentRoom.getName());
-            currentRoom.removeClient(client);
+        
+        // 2. Safely remove client from old room (if they are in one)
+        if (currentRoom != null && currentRoom != newRoom) {
+            try {
+                System.out.println("DEBUG: Removing client " + client.getClientId() + " from " + currentRoom.getName());
+                currentRoom.removeClient(client);
+            } catch (Exception e) {
+                // FIX: Replaced error(...) with LoggerUtil.INSTANCE.severe(...)
+                LoggerUtil.INSTANCE.severe("Error removing client from old room", e);
+            }
         }
-        Room next = rooms.get(nameCheck);
-        next.addClient(client);
+        
+        // 3. Add client to the new room
+        try {
+            System.out.println("DEBUG: Adding client " + client.getClientId() + " to " + newRoom.getName());
+            newRoom.addClient(client);
+        } catch (Exception e) {
+            // FIX: Replaced error(...) with LoggerUtil.INSTANCE.severe(...)
+            LoggerUtil.INSTANCE.severe("Error adding client to new room", e);
+        }
     }
 
     /**
@@ -173,18 +186,18 @@ public enum Server {
      * @return
      */
     protected List<String> listRooms(String roomQuery) {
+        // --- DEBUG PRINT START ---
+        System.out.println("DEBUG: Client asked to list rooms. Query: '" + roomQuery + "'");
+        System.out.println("DEBUG: Server has these rooms: " + rooms.keySet());
+        // --- DEBUG PRINT END ---
+
         final String nameCheck = roomQuery.toLowerCase();
         return rooms.values().stream()
-                .filter(room -> room.getName().toLowerCase().contains(nameCheck))// find partially matched rooms
-                .map(room -> room.getName())// map room to String (name)
-                .limit(10) // limit to 10 results
-                .sorted() // sort the results alphabetically
-                .collect(Collectors.toList()); // return a mutable list
-    }
-
-    protected void removeRoom(Room room) {
-        rooms.remove(room.getName().toLowerCase());
-        info(String.format("Removed room %s", room.getName()));
+                .filter(room -> room.getName().toLowerCase().contains(nameCheck))
+                .map(room -> room.getName())
+                .limit(10)
+                .sorted()
+                .collect(Collectors.toList());
     }
 
     /**
@@ -242,4 +255,8 @@ public enum Server {
         LoggerUtil.INSTANCE.warning("Server Stopped");
     }
 
+    protected void removeRoom(Room room) {
+        rooms.remove(room.getName().toLowerCase());
+        info(String.format("Removed room %s", room.getName()));
+    }
 }
