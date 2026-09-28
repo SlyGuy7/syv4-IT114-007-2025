@@ -38,3 +38,9 @@ config.*
 *.log
 *.log.*
 sources.txt
+##############################
+## Gradle
+##############################
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar

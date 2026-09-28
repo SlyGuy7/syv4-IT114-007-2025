@@ -117,10 +117,15 @@ public abstract class BaseServerThread extends Thread {
  * * @param payload The object to send
  * @return true if successful
  */
-protected boolean sendToClient(Payload payload) {
+protected synchronized boolean sendToClient(Payload payload) {
+    // synchronized: round timers and this client's own thread can send at the same time,
+    // and interleaved writes would corrupt the object stream.
     try {
         // 'out' is the ObjectOutputStream connected to the client
         out.writeObject(payload);
+        // Forget previously written objects so a re-sent (mutated) payload isn't replaced by a
+        // stale back-reference and the stream's cache doesn't grow for the whole session.
+        out.reset();
         out.flush();
         return true;
     } catch (java.io.IOException e) {

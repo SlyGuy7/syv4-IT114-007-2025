@@ -27,4 +27,8 @@ public enum PayloadType {
        TIME, // syncs current time of various timers
        POINTS, // syncs points data
        SYNC_POINTS, TURN_ACTION,
+       ELIMINATED, // server syncing whether a player has been knocked out (ReadyPayload, ready = eliminated)
+       SETTINGS, // server syncing room settings, message is "rps5=<true|false>;host=<clientId>"
+       TOGGLE_RPS5, // client (host only) asking to switch Lizard/Spock mode on or off
+       ROUND_RESULT, // server sending the summary of the round that just ended (message)
 }

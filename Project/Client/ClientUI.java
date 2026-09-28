@@ -11,8 +11,6 @@ import java.io.IOException;
 import java.util.List;
 
 import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JMenuBar;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -22,147 +20,121 @@ import Project.Client.Interfaces.IConnectionEvents;
 import Project.Client.Interfaces.IRoomEvents;
 import Project.Client.Views.ChatGameView;
 import Project.Client.Views.ConnectionView;
+import Project.Client.Views.HeaderBar;
 import Project.Client.Views.MenuBar;
 import Project.Client.Views.RoomsView;
-import Project.Client.Views.UserDetailsView;
-import Project.Common.Constants;
 import Project.Common.LoggerUtil;
 
+/**
+ * Main window. Shows the sign-in screen until connected, then the lobby / game screen.
+ */
 public class ClientUI extends JFrame implements ICardControls, IConnectionEvents, IRoomEvents {
-    private CardLayout cardLayout = new CardLayout();
-    private Container frameContainer;
-    private JPanel cardContainer;
-    private JPanel activeCardViewPanel;
-    private CardViewName activeCardViewEnum;
-    private String originalTitle = "";
-    private JMenuBar menuBar;
-    private JLabel currentRoomLabel = new JLabel(Constants.NOT_CONNECTED);
-    // separate UI views
-    private ConnectionView connectionView;
-    private UserDetailsView userDetailsView;
-    private ChatGameView chatGameView;
-    private RoomsView roomsView;
-    // logger
+    public static final String APP_NAME = "RPS Arena";
+
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cardContainer = new JPanel(cardLayout);
+    private final HeaderBar header;
+    private final ConnectionView connectionView;
+    private final ChatGameView chatGameView;
+
     {
-        // Note: Moved from Client as this file is the entry point now
         // statically initialize the client-side LoggerUtil
         LoggerUtil.LoggerConfig config = new LoggerUtil.LoggerConfig();
         config.setFileSizeLimit(2048 * 1024); // 2MB
         config.setFileCount(1);
         config.setLogLocation("client-ui.log");
-        // Set the logger configuration
         LoggerUtil.INSTANCE.setConfig(config);
     }
 
     public static void main(String[] args) {
-        // syv4 11/6/2025
-        // Your test or app entry point
-
         SwingUtilities.invokeLater(() -> {
-
             try {
-
-                new ClientUI("MT85-Client");
-
+                Theme.install();
+                new ClientUI(APP_NAME);
             } catch (Throwable t) {
                 LoggerUtil.INSTANCE.severe("Unhandled exception in main thread", t);
             }
         });
-
     }
 
     public ClientUI(String title) {
         super(title);
-        originalTitle = title;
-        setMinimumSize(new Dimension(400, 400));
-        setSize(getMinimumSize());
-        setLocationRelativeTo(null); // Center the window
+        setMinimumSize(new Dimension(1000, 660));
+        setSize(new Dimension(1240, 800));
+        setLocationRelativeTo(null);
         Client.INSTANCE.registerCallback(this);
-        // handle window close
+
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        // confirmation dialog to prevent accidental closure
-        this.addWindowListener(new WindowAdapter() {
+        addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent windowEvent) {
-                int response = JOptionPane.showConfirmDialog(cardContainer,
-                        "Are you sure you want to close this window?", "Close Window?",
-                        JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-                if (response == JOptionPane.YES_OPTION) {
-                    try {
-                        Client.INSTANCE.sendDisconnect();
-                    } catch (NullPointerException | IOException e) {
-                        LoggerUtil.INSTANCE.severe("Error during disconnect: " + e.getMessage());
-                    }
-                    System.exit(0);
-                }
+                confirmQuit();
             }
         });
 
-        // setup menu
-        menuBar = new MenuBar(this); // "this" contains the interfaces used for callbacks
-        this.setJMenuBar(menuBar);
+        setJMenuBar(new MenuBar(this, this));
 
-        frameContainer = getContentPane();
-
-        cardContainer = new JPanel();
-        cardContainer.setLayout(cardLayout);
-
-        frameContainer.add(currentRoomLabel, BorderLayout.NORTH);
+        Container frameContainer = getContentPane();
+        header = new HeaderBar();
+        header.setVisible(false);
+        frameContainer.add(header, BorderLayout.NORTH);
         frameContainer.add(cardContainer, BorderLayout.CENTER);
 
-        // initialize views
-        // "this" contains the interfaces used for callbacks
+        // Views register themselves with the card layout via registerView().
         connectionView = new ConnectionView(this);
-        userDetailsView = new UserDetailsView(this);
         chatGameView = new ChatGameView(this);
-        roomsView = new RoomsView(this);
-        roomsView.setVisible(false);// this line is just to remove the editor warning about unused variable
+        new RoomsView(this);
 
-        pack(); // Resize to fit components
-        setVisible(true); // Show the window
+        showView(CardViewName.CONNECT);
+        setVisible(true);
     }
 
-    /**
-     * Finds the visible/active panel and updates the ClientUI cached references for
-     * easier access.
-     * Includes a built-in "redirect" if the active panel requires an active
-     * connection and the user doesn't have an id set.
-     */
-    private void findAndSetCurrentView() {
-        Component panel = List.of(cardContainer.getComponents()).stream().filter(Component::isVisible)
-                .findFirst().orElseThrow();
-        if (panel != null) {
-            // record active panel and enum reference
-            activeCardViewPanel = (JPanel) panel;
-            activeCardViewEnum = Enum.valueOf(CardViewName.class, activeCardViewPanel.getName());
-
-            // internal "redirect" if we're not connected
-            if (!Client.INSTANCE.isMyClientIdSet() && CardViewName.viewRequiresConnection(activeCardViewEnum)) {
-                showView(CardViewName.CONNECT.name());
-                setSize(getMinimumSize());
-                revalidate();
-            }
+    /** Asks before closing while connected, then disconnects cleanly. */
+    public void confirmQuit() {
+        if (!Client.INSTANCE.isMyClientIdSet()) {
+            System.exit(0);
         }
-        LoggerUtil.INSTANCE.fine("Current View: " + activeCardViewPanel.getName());
+        int response = JOptionPane.showConfirmDialog(this, "Leave the game and close RPS Arena?", "Quit",
+                JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (response == JOptionPane.YES_OPTION) {
+            try {
+                Client.INSTANCE.sendDisconnect();
+            } catch (NullPointerException | IOException e) {
+                LoggerUtil.INSTANCE.severe("Error during disconnect: " + e.getMessage());
+            }
+            System.exit(0);
+        }
+    }
+
+    /** Redirects to the sign-in screen if the visible view needs a connection that doesn't exist. */
+    private void enforceConnection() {
+        Component visible = List.of(cardContainer.getComponents()).stream().filter(Component::isVisible)
+                .findFirst().orElse(null);
+        if (visible == null || visible.getName() == null) {
+            return;
+        }
+        CardViewName view = Enum.valueOf(CardViewName.class, visible.getName());
+        if (!Client.INSTANCE.isMyClientIdSet() && CardViewName.viewRequiresConnection(view)) {
+            cardLayout.show(cardContainer, CardViewName.CONNECT.name());
+        }
     }
 
     // UI interface callbacks start
     @Override
     public void nextView() {
         cardLayout.next(cardContainer);
-        findAndSetCurrentView();
+        enforceConnection();
     }
 
     @Override
     public void previousView() {
-        cardLayout.previous(cardContainer);
-        findAndSetCurrentView();
+        showView(Client.INSTANCE.isMyClientIdSet() ? CardViewName.CHAT_GAME_SCREEN : CardViewName.CONNECT);
     }
 
     @Override
     public void showView(String viewName) {
         cardLayout.show(cardContainer, viewName);
-        findAndSetCurrentView();
+        enforceConnection();
     }
 
     @Override
@@ -177,55 +149,54 @@ public class ClientUI extends JFrame implements ICardControls, IConnectionEvents
 
     @Override
     public void connect() {
-        String username = userDetailsView.getUsername();
+        String username = connectionView.getUsername();
         String host = connectionView.getHost();
         int port = connectionView.getPort();
-        // update title of Frame for Client identity
-        setTitle(String.format("%s - %s", originalTitle, username));
-
-        // trigger connection (NOTE: Differs from the MS2 connect() method)
-        Client.INSTANCE.connect(host, port, username);
+        setTitle(String.format("%s - %s", APP_NAME, username));
+        // Connecting blocks, so keep it off the Swing thread.
+        new Thread(() -> {
+            boolean ok = Client.INSTANCE.connect(host, port, username);
+            if (!ok) {
+                SwingUtilities.invokeLater(() -> {
+                    setTitle(APP_NAME);
+                    connectionView.showError(String.format("Couldn't reach a server at %s:%d. Is it running?",
+                            host, port));
+                });
+            }
+        }, "connect").start();
     }
-
     // UI interface callbacks end
 
     // Client interface callbacks start
     @Override
     public void onClientDisconnect(long clientId) {
-        if (!CardViewName.viewRequiresConnection(activeCardViewEnum)) {
-            LoggerUtil.INSTANCE.warning("Received onClientDisconnect while in a view prior to CHAT");
-            return;
-        }
-
-        // handle cleanup
         if (Client.INSTANCE.isMyClientId(clientId)) {
-            currentRoomLabel.setText(Constants.NOT_CONNECTED);
-            showView(CardViewName.CONNECT);
+            SwingUtilities.invokeLater(() -> {
+                header.setVisible(false);
+                setTitle(APP_NAME);
+                showView(CardViewName.CONNECT);
+                connectionView.showError("You were disconnected from the server.");
+            });
         }
     }
 
     @Override
     public void onReceiveClientId(long clientId) {
-        LoggerUtil.INSTANCE.fine("Received client id: " + clientId);
-        showView(CardViewName.CHAT_GAME_SCREEN);// switch to connected view
-        chatGameView.showChatOnlyView();
-        setSize(new Dimension(600, 600));
-        revalidate();
+        SwingUtilities.invokeLater(() -> {
+            header.setVisible(true);
+            showView(CardViewName.CHAT_GAME_SCREEN);
+            chatGameView.showChatOnlyView();
+        });
     }
 
     @Override
     public void onRoomAction(long clientId, String roomName, boolean isJoin, boolean isQuiet) {
-        LoggerUtil.INSTANCE.fine(String.format("onRoomAction: clientId=%d, roomName=%s, isJoin=%b, isQuiet=%b",
-                clientId, roomName, isJoin, isQuiet));
-        if (Client.INSTANCE.isMyClientId(clientId) && isJoin) {
-            currentRoomLabel.setText(String.format("Room: %s", roomName));
-        }
+        // HeaderBar and ChatGameView track room changes themselves.
     }
 
     @Override
     public void onReceiveRoomList(List<String> rooms, String message) {
-        // unused
+        // handled by the lobby and rooms views
     }
     // Client interface callbacks end
-
 }

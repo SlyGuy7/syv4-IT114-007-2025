@@ -1,0 +1,8 @@
+# Keep line endings consistent across Windows and macOS/Linux checkouts.
+* text=auto
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary
+*.pdf binary

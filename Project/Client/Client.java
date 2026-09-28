@@ -14,6 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import Project.Client.Interfaces.IClientEvents;
+import Project.Client.Interfaces.IGameStateEvents;
 import Project.Client.Interfaces.IConnectionEvents;
 import Project.Client.Interfaces.IMessageEvents;
 import Project.Client.Interfaces.IPhaseEvent;
@@ -66,6 +67,8 @@ public enum Client {
     private final ConcurrentHashMap<Long, User> knownClients = new ConcurrentHashMap<Long, User>();
     private User myUser = new User();
     private Phase currentPhase = Phase.READY;
+    private volatile boolean rps5Enabled = false;
+    private volatile long hostId = Constants.DEFAULT_CLIENT_ID;
     // callback that updates the UI
     private static List<IClientEvents> events = new ArrayList<IClientEvents>();
     private String currentRoom;
@@ -285,7 +288,10 @@ private boolean processClientCommand(String text) throws IOException {
             
             // 2. Pass ONLY the move to the network sender
             sendDoTurn(move);
-            wasCommand = true; 
+            wasCommand = true;
+        } else if (text.equalsIgnoreCase("/rps5")) {
+            sendToggleRps5();
+            wasCommand = true;
         }
         
         if (!wasCommand) {
@@ -317,10 +323,17 @@ private boolean processClientCommand(String text) throws IOException {
      * @throws IOException
      */
     public void sendReady() throws IOException {
-    ReadyPayload rp = new ReadyPayload();
-    rp.setPayloadType(PayloadType.READY);
-    rp.setReady(true); // Default to true, logic can be handled on server
-    sendPayload(rp);
+        ReadyPayload rp = new ReadyPayload();
+        rp.setPayloadType(PayloadType.READY);
+        rp.setReady(true); // the server toggles the actual state
+        sendPayload(rp);
+    }
+
+    /** Asks the server to switch RPS-5 (Lizard/Spock) mode; only the room host is allowed. */
+    public void sendToggleRps5() throws IOException {
+        Payload payload = new Payload();
+        payload.setPayloadType(PayloadType.TOGGLE_RPS5);
+        sendToServer(payload);
     }
 
     /**
@@ -408,24 +421,23 @@ private boolean processClientCommand(String text) throws IOException {
         sendToServer(payload);
     }
 
-    private void sendToServer(Payload payload) throws IOException {
+    private synchronized void sendToServer(Payload payload) throws IOException {
         if (isConnected()) {
             out.writeObject(payload);
+            out.reset(); // don't let the stream cache (and later back-reference) sent objects
             out.flush(); // good practice to ensure data is written out immediately
         } else {
             LoggerUtil.INSTANCE.warning(
                     "Not connected to server (hint: type `/connect host:port` without the quotes and replace host/port with the necessary info)");
         }
     }
+
     private void sendPayload(Payload p) {
-    try {
-        if (out != null) {
-            out.writeObject(p);
-            out.flush(); // Forces the data to be sent immediately
+        try {
+            sendToServer(p);
+        } catch (IOException e) {
+            LoggerUtil.INSTANCE.severe("Failed to send to server", e);
         }
-    } catch (IOException e) {
-        e.printStackTrace();
-    }
     }
     // End Send*() methods
 
@@ -525,19 +537,24 @@ private boolean processClientCommand(String text) throws IOException {
                 break;
             // --- THIS WAS MISSING ---
             case PayloadType.TIME:
-                try {
-                    int time = payload.getTime();
-                    TimerType type = payload.getTimerType();
-                    GameEventsView.getInstance().updateTimer(type, time);
-                } catch (Exception e) {
-                    LoggerUtil.INSTANCE.severe("Error processing TIME payload: " + e.getMessage());
-                    e.printStackTrace();
-                }
+                int time = payload.getTime();
+                TimerType timerType = payload.getTimerType();
+                passToUICallback(ITimeEvents.class, e -> e.onTimerUpdate(timerType, time));
                 break;
             // ------------------------
 
             case PayloadType.POINTS:
+            case PayloadType.SYNC_POINTS: // PointsPayload's default type
                 processPoints(payload);
+                break;
+            case PayloadType.ELIMINATED:
+                processEliminated(payload);
+                break;
+            case PayloadType.SETTINGS:
+                processSettings(payload);
+                break;
+            case PayloadType.ROUND_RESULT:
+                passToUICallback(IGameStateEvents.class, e -> e.onRoundResult(payload.getMessage()));
                 break;
             default:
                 LoggerUtil.INSTANCE.warning(TextFX.colorize("Unhandled payload type", Color.YELLOW));
@@ -636,19 +653,9 @@ private boolean processClientCommand(String text) throws IOException {
         User cp = knownClients.get(rp.getClientId());
         cp.setTookTurn(rp.isReady());
         if (payload.getPayloadType() != PayloadType.SYNC_TURN) {
-            String message = String.format("%s %s their turn", cp.getDisplayName(),
-                    cp.didTakeTurn() ? "took" : "reset");
-            LoggerUtil.INSTANCE.info(message);
-            // reusable method for client-side feedback
-            clientSideGameEvent(String.format("%s finished their turn",
-                    cp.getDisplayName()));
-            // original
-            /*
-             * passToUICallback(IMessageEvents.class,
-             * e -> e.onMessageReceive(Constants.GAME_EVENT_CHANNEL,
-             * String.format("%s finished their turn",
-             * cp.getDisplayName())));
-             */
+            // The server already announces "<player> locked in a move" in the game log.
+            LoggerUtil.INSTANCE.info(String.format("%s %s their turn", cp.getDisplayName(),
+                    cp.didTakeTurn() ? "took" : "reset"));
         }
 
         passToUICallback(ITurnEvent.class, e -> e.onTookTurn(cp.getClientId(), cp.didTakeTurn()));
@@ -663,16 +670,71 @@ private boolean processClientCommand(String text) throws IOException {
     }
 
     private void processResetReady() {
+        // Points and knockouts are left alone so the final scoreboard stays visible
+        // until the next game starts (the server resets them then).
         knownClients.values().forEach(cp -> {
             cp.setReady(false);
             cp.setTookTurn(false);
-            cp.setPoints(-1);
         });
-        System.out.println("Ready status reset for everyone");
-
         passToUICallback(IReadyEvent.class, e -> e.onReceiveReady(Constants.DEFAULT_CLIENT_ID, false, true));
         passToUICallback(ITurnEvent.class, e -> e.onTookTurn(Constants.DEFAULT_CLIENT_ID, false));
-        passToUICallback(IPointsEvent.class, e -> e.onPointsUpdate(Constants.DEFAULT_CLIENT_ID, -1));
+    }
+
+    private void processEliminated(Payload payload) {
+        if (!(payload instanceof ReadyPayload rp)) {
+            error("Invalid payload subclass for processEliminated");
+            return;
+        }
+        User user = knownClients.get(rp.getClientId());
+        if (user != null) {
+            user.setEliminated(rp.isReady());
+        }
+        passToUICallback(IGameStateEvents.class, e -> e.onEliminated(rp.getClientId(), rp.isReady()));
+    }
+
+    private void processSettings(Payload payload) {
+        for (String part : String.valueOf(payload.getMessage()).split(";")) {
+            String[] kv = part.split("=", 2);
+            if (kv.length != 2) {
+                continue;
+            }
+            switch (kv[0]) {
+                case "rps5" -> rps5Enabled = Boolean.parseBoolean(kv[1]);
+                case "host" -> {
+                    try {
+                        hostId = Long.parseLong(kv[1]);
+                    } catch (NumberFormatException ignored) {
+                        hostId = Constants.DEFAULT_CLIENT_ID;
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        passToUICallback(IGameStateEvents.class, e -> e.onSettings(rps5Enabled, hostId));
+    }
+
+    public long getMyClientId() {
+        return myUser.getClientId();
+    }
+
+    /** Name of the room this client is currently in (null before joining one). */
+    public String getCurrentRoom() {
+        return currentRoom;
+    }
+
+    /** Whether the current room has RPS-5 (Lizard/Spock) mode switched on. */
+    public boolean isRps5Enabled() {
+        return rps5Enabled;
+    }
+
+    /** True if this client is the host of its current game room. */
+    public boolean isHost() {
+        return isMyClientId(hostId);
+    }
+
+    public Phase getCurrentPhase() {
+        return currentPhase;
     }
 
     private void processReadyStatus(Payload payload, boolean isQuiet) {

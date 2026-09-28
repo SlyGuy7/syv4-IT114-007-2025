@@ -62,7 +62,7 @@ public enum Server {
         }
     }
 
-    private void start(int port) {
+    void start(int port) {
         this.port = port;
         // server listening
         info("Listening on port " + this.port);

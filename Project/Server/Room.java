@@ -85,11 +85,11 @@ public class Room implements AutoCloseable {
 
     private void joinStatusRelay(ServerThread client, boolean didJoin) {
         clientsInRoom.values().removeIf(serverThread -> {
-            String formattedMessage = String.format("%s %s the room",
-
+            String formattedMessage = String.format("%s %s %s",
                     client.getClientId() == serverThread.getClientId() ? "You"
                             : client.getDisplayName(),
-                    didJoin ? "joined" : "left");
+                    didJoin ? "joined" : "left",
+                    LOBBY.equalsIgnoreCase(getName()) ? "the lobby" : getName());
             // final long senderId = client == null ? Constants.DEFAULT_CLIENT_ID :
             // client.getClientId();
             // Share info of the client joining or leaving the room
