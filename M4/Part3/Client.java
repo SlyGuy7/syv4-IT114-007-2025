@@ -115,15 +115,6 @@ public class Client {
             String[] commandData = { Constants.COMMAND_TRIGGER, "disconnect" };
             sendToServer(String.join(",", commandData));
             wasCommand = true;
-<<<<<<< HEAD
-        } else if (text.startsWith("/reverse")) {
-            text = text.replace("/reverse", "").trim();
-            // index 0 = trigger, index 1 = command, index N = command data
-            String[] commandData = { Constants.COMMAND_TRIGGER, "reverse", text };
-            sendToServer(String.join(",", commandData));
-            wasCommand = true;
-        }
-=======
 // UCID: syv4 10/22/25
 } else if (text.startsWith("/pm")) {
     // Split the text into at most 3 parts: /pm, targetId, message
@@ -148,7 +139,6 @@ public class Client {
     sendToServer(String.join(",", commandData));
     wasCommand = true;
 }
->>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
         return wasCommand;
     }
 

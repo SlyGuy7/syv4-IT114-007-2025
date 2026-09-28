@@ -8,15 +8,11 @@ import java.net.Socket;
 
 public class Server {
     private int port = 3000;
-<<<<<<< HEAD
-
-=======
 // UCID: syv4 10/22/25
     private void flipCoin(String who) {
         String result = (Math.random() < 0.5) ? "heads" : "tails";
         System.out.println("Server: " + who + " flipped a coin and got " + result);
 }
->>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
     private void start(int port) {
         this.port = port;
         System.out.println("Listening on port " + this.port);
@@ -24,15 +20,8 @@ public class Server {
         try (ServerSocket serverSocket = new ServerSocket(port);
                 // client wait
                 Socket client = serverSocket.accept(); // blocking;
-<<<<<<< HEAD
-
                 // read from client
                 BufferedReader in = new BufferedReader(new InputStreamReader(client.getInputStream()));) {
-
-=======
-                // read from client
-                BufferedReader in = new BufferedReader(new InputStreamReader(client.getInputStream()));) {
->>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
             System.out.println("Client connected, waiting for message");
             String fromClient = "";
             while ((fromClient = in.readLine()) != null) {
@@ -41,13 +30,10 @@ public class Server {
                     // sake
                     System.out.println("Client killed server");
                     break;
-<<<<<<< HEAD
-=======
                 } else if ("/flip".equalsIgnoreCase(fromClient)) {
                 // identify "who" as the remote socket address
                     String who = client.getRemoteSocketAddress().toString();
                     flipCoin(who);
->>>>>>> e84a3054c10beea77b2c26f905dd342c0a823605
                 } else {
                     System.out.println("From client: " + fromClient);
                 }
